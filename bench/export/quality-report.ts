@@ -135,6 +135,9 @@ export function runQualityReport(options: {
 						const request = buildRecordedJudgeRequest({
 							request: c.request,
 							providedMaterials: c.providedMaterials,
+							...(c.hostMessage === undefined
+								? {}
+								: { hostMessage: c.hostMessage }),
 							cards: catalog.cards,
 							catalog: catalog.view,
 							output: candidate.output,

@@ -1,0 +1,103 @@
+{
+	"observedAt": "2026-11-08",
+	"environment": "Bun 1.4.4; Darwin arm64",
+	"lockfileChanged": false,
+	"packages": [
+		{
+			"name": "zod",
+			"version": "4.6.7",
+			"license": "MIT",
+			"role": "runtime",
+			"source": "node_modules/zod/package.json"
+		},
+		{
+			"name": "@types/bun",
+			"version": "1.3.14",
+			"license": "MIT",
+			"role": "dev",
+			"source": "node_modules/@types/bun/package.json"
+		},
+		{
+			"name": "jsonrepair",
+			"version": "3.15.0",
+			"license": "ISC",
+			"role": "dev",
+			"source": "node_modules/jsonrepair/package.json"
+		},
+		{
+			"name": "yaml",
+			"version": "2.9.1",
+			"license": "ISC",
+			"role": "dev",
+			"source": "node_modules/yaml/package.json"
+		},
+		{
+			"name": "typescript",
+			"version": "7.0.2",
+			"license": "Apache-2.0",
+			"role": "dev",
+			"source": "node_modules/typescript/package.json"
+		},
+		{
+			"name": "oxlint",
+			"version": "1.86.0",
+			"license": "MIT",
+			"role": "dev",
+			"source": "node_modules/oxlint/package.json"
+		},
+		{
+			"name": "eumenes_router",
+			"version": "0.0.1",
+			"license": "MIT",
+			"role": "dev",
+			"source": "node_modules/eumenes_router/package.json"
+		},
+		{
+			"name": "@types/node",
+			"version": "26.6.5",
+			"license": "MIT",
+			"role": "dev-transitive",
+			"source": "node_modules/@types/node/package.json"
+		},
+		{
+			"name": "bun-types",
+			"version": "1.3.14",
+			"license": "MIT",
+			"role": "dev-transitive",
+			"source": "node_modules/bun-types/package.json"
+		},
+		{
+			"name": "undici-types",
+			"version": "8.9.0",
+			"license": "MIT",
+			"role": "dev-transitive",
+			"source": "node_modules/undici-types/package.json"
+		},
+		{
+			"name": "@oxlint/binding-darwin-arm64",
+			"version": "1.86.0",
+			"license": "MIT",
+			"role": "dev-transitive",
+			"source": "node_modules/@oxlint/binding-darwin-arm64/package.json"
+		},
+		{
+			"name": "@typescript/typescript-darwin-arm64",
+			"version": "7.0.2",
+			"license": "Apache-2.0",
+			"role": "dev-transitive",
+			"source": "node_modules/@typescript/typescript-darwin-arm64/package.json"
+		}
+	],
+	"vendor": {
+		"path": "vendor/router/eumenes_router-0.0.1-3329927c411b.tgz",
+		"sha256": "891b611727661b18982950dfea2809aa341aa7f52ec2e88de213481b56ed5bd5",
+		"manifestMatched": true
+	},
+	"audit": {
+		"commands": ["bun audit --json", "bun audit --production --json"],
+		"exitCodes": [0, 0],
+		"reports": [{}, {}],
+		"interpretation": "registry advisory report only; no advisory is not proof of absence or reachability; no version updates performed",
+		"primarySource": "https://bun.sh/docs/pm/cli/audit"
+	}
+}

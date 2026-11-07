@@ -1,0 +1,13 @@
+bun test v1.4.4 (38afee6c8)
+
+scripts/contract-corpus.test.ts:
+(pass) contract corpus preserves valid transformations and detects removed safety checks [24.59ms]
+
+scripts/release-source.test.ts:
+(pass) staged release input is detached and source drift or symlink input is refused [21.35ms]
+(pass) a release appears as one complete directory and an existing empty target is preserved [3.38ms]
+
+ 3 pass
+ 0 fail
+ 15 expect() calls
+Ran 3 tests across 2 files. [119.00ms]

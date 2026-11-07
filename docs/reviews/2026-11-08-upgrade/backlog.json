@@ -1,0 +1,123 @@
+{
+	"date": "2026-11-08",
+	"scope": "Pipeline only; CI excluded from implementation, automation criterion retained",
+	"items": [
+		{
+			"id": "A01",
+			"status": "outside-scope-unverified",
+			"priority": "P0",
+			"action": "本体の通常route/保存8秒で複合作業→質問→同じ実行の再開→取消/既存成果物表示を通し受入",
+			"dependencies": ["本体・Router担当の変更/実行権限"],
+			"acceptance": "通常設定の原文・DAG・質問run ID・子呼出し回数・最終成果物を台帳で照合。30秒一時条件を通常8秒成功の根拠にしない。",
+			"effort": "本体の再現経路と実機条件に依存、Pipeline内の工数では見積もらない"
+		},
+		{
+			"id": "A02",
+			"status": "pipeline-support-done-measurement-unverified",
+			"priority": "P1",
+			"action": "独立作成の未使用caseを固定し、採用host prompt/cards/material/answersで実成果物を評価",
+			"implemented": [
+				"fixed-host-message原文保持",
+				"request/cards不一致拒否",
+				"goldを含まないProducerInput",
+				"judgeへ同じ公開資料/回答",
+				"準備・再生・採点・export・bundle結合"
+			],
+			"dependencies": [
+				"本体からの同条件入力",
+				"独立case作成・凍結",
+				"別途承認済み実行予算と実ツール実行"
+			],
+			"acceptance": "依頼作業の全件充足と成果物の正確性を独立基準で確認。既見24件と合成native試験を新精度へ混ぜない。",
+			"evidence": ["E09", "E10"],
+			"effort": "入力配線は完了。意味評価と実ツール成功の取得は未実施"
+		},
+		{
+			"id": "A03",
+			"status": "artifact-done-host-adoption-unverified",
+			"priority": "P1",
+			"action": "0.1.1の本体採用とdigest照合を引き継ぐ",
+			"implemented": [
+				"tar/sha256/manifest作成",
+				"source/tar同じ契約検査",
+				"空consumer更新/rollback"
+			],
+			"dependencies": ["本体への配置権限"],
+			"acceptance": "artifact 4ef1c90d1f5e7c5d333309a541cdfe7ede4cae5651964c4016c4f011ba02f3eeと本体参照を照合しadapter含む受入。p0-3を維持。",
+			"evidence": ["E06", "E07"],
+			"effort": "Pipeline側は完了。本体は読取り専用のため配置しない"
+		},
+		{
+			"id": "A04",
+			"status": "done",
+			"action": "bench中断時の費用枠・記録・復旧を障害注入で確認",
+			"acceptance": "7実process条件、budget不変、未確定自動再送なし、確定だけ無再送復元",
+			"evidence": ["E04", "E05"]
+		},
+		{
+			"id": "A05",
+			"status": "done",
+			"action": "benchの運転・評価・修復入力・再導出・DB再構成・照合・表示を責務別に分離",
+			"acceptance": "旧48case/480scores/96judge bytesを維持し新native結合も通る",
+			"evidence": ["E10", "E13", "E15"]
+		},
+		{
+			"id": "A06",
+			"status": "done",
+			"action": "依存由来/既知脆弱性照合/更新手順と性能範囲の拡充",
+			"acceptance": "audit両経路成功、Router hash一致、最大引数/schema幅/1000cardsが既定予算内",
+			"evidence": ["E11", "E12"]
+		},
+		{
+			"id": "A07",
+			"status": "outside-scope-unverified",
+			"priority": "P2",
+			"action": "1〜2の反復業務で手動操作と便益を比較",
+			"dependencies": ["A01", "利用者の反復業務指定と観測"],
+			"acceptance": "完了率/手戻り/経過時間/操作数/実費を同じ業務条件で比較。技術点から便益を推定しない。",
+			"effort": "実利用観測が必要。今回のlibrary改修からは算定しない"
+		},
+		{
+			"id": "B01",
+			"status": "done",
+			"action": "catalog snapshotをdeep copy/freezeし別名変更を遮断",
+			"acceptance": "入力/nested schemaを変更してもversionと解決/計画が同じ、readonly collection",
+			"evidence": ["E03", "E08"]
+		},
+		{
+			"id": "B02",
+			"status": "done",
+			"action": "有料要求の送信前永続占有",
+			"acceptance": "並行/再open/別DBの同slotでproviderは最大1回。成否不明claim保持",
+			"evidence": ["E04", "E05"]
+		},
+		{
+			"id": "B03",
+			"status": "done",
+			"action": "固定sourceの隔離buildと配布一式の公開",
+			"acceptance": "source drift/既存target拒否、tar実内容検査、tar+sha+manifestを一括公開",
+			"evidence": ["E06", "E07"]
+		},
+		{
+			"id": "B04",
+			"status": "done",
+			"action": "生成DTOからgoldを構造的に除外",
+			"acceptance": "gold-only変更でprompt bytes同一、getterを読まない",
+			"evidence": ["E09", "E10"]
+		},
+		{
+			"id": "B05",
+			"status": "done",
+			"action": "契約不変条件をsourceとtarballで共通検証",
+			"acceptance": "ID変換/境界/異常入力と3negative controlsが同じ契約を検証",
+			"evidence": ["E07", "E08"]
+		},
+		{
+			"id": "B06",
+			"status": "done",
+			"action": "利用側の導入/更新/rollbackと復旧診断",
+			"acceptance": "旧→新→旧でinstall/typecheck/execute、doctor readonly診断と限定復元",
+			"evidence": ["E05", "E07"]
+		}
+	]
+}

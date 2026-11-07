@@ -1,0 +1,15 @@
+{
+	"rubric": "1.1.0",
+	"profile": "library",
+	"criteriaCount": 30,
+	"applicabilityChanged": false,
+	"excludedWeightPercent": 0,
+	"baselineFormalScore": null,
+	"baselineCoveragePercent": 94,
+	"baselineObservedScore": 62.0,
+	"currentFormalScore": 85.1,
+	"currentCoveragePercent": 100.0,
+	"commonAssessedWeightPercent": 94.0,
+	"currentObservedOnCommonSubset": 85.0,
+	"caution": "Prior observed mean is not a formal score. Compare common assessed criteria separately from the recovery/dependency evidence coverage increase."
+}

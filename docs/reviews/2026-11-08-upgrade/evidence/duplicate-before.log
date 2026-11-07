@@ -1,0 +1,23 @@
+bun test v1.4.4 (38afee6c8)
+
+bench/infer/run-api.test.ts:
+186 | 		return Response.json({ model: "fixture", status: "completed", usage: { input_tokens: 10, output_tokens: 20 }, output: [{ type: "message", content: [{ type: "output_text", text: "{}" }] }] });
+187 | 	} };
+188 | 	const first = runApiInference(options);
+189 | 	await ready;
+190 | 	try {
+191 | 		await expect(runApiInference(options)).rejects.toThrow("claimed");
+                                                       ^
+error: expect(received).rejects.toThrow(expected)
+
+Expected promise that rejects
+Received promise that resolved: Promise { <resolved> }
+
+      at <anonymous> (/Users/y.noguchi/Code/eumenes_pipeline/bench/infer/run-api.test.ts:191:50)
+(fail) a competing session is refused before a second provider call [72.02ms]
+
+ 0 pass
+ 2 filtered out
+ 1 fail
+ 1 expect() calls
+Ran 1 test across 1 file. [160.00ms]

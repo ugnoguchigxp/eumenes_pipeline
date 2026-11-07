@@ -116,6 +116,7 @@ export class ApiInference implements InferencePort {
 		env?: Record<string, string | undefined>;
 		fetcher?: FetchPort;
 		onEvidence?: (evidence: ApiEvidence) => void;
+		reservationContext?: { runId: string; trialId: string };
 	};
 	constructor(
 		profile: ApiProfile,
@@ -126,6 +127,7 @@ export class ApiInference implements InferencePort {
 			env?: Record<string, string | undefined>;
 			fetcher?: FetchPort;
 			onEvidence?: (evidence: ApiEvidence) => void;
+			reservationContext?: { runId: string; trialId: string };
 		},
 	) {
 		this.#profile = apiProfile.parse(profile);
@@ -227,6 +229,7 @@ export class ApiInference implements InferencePort {
 				o.maxOutputTokens * p.outputUsdPerMillionCeiling) /
 			1_000_000;
 		const requestId = o.budget.reserve(reserved, {
+			...o.reservationContext,
 			provider: p.provider,
 			model: p.model,
 			purpose: request.purpose,

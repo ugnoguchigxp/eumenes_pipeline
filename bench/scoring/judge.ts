@@ -8,7 +8,8 @@ import { parseJsonFormat } from "../formats/json.ts";
 import { CONTRACT_VERSION } from "../../src/contracts/record.ts";
 import { canonicalJson } from "../catalog/load.ts";
 import { parseJsonStrict } from "../formats/strict-json.ts";
-import { rederiveAuthoring } from "../format/run.ts";
+import { rederiveAuthoring } from "../format/derive.ts";
+import { readHostMessage } from "../format/host-prompt.ts";
 
 export const JUDGE_VERSION = "semantic-judge-v3";
 const verdict = z.enum(["pass", "fail", "unknown"]);
@@ -46,6 +47,7 @@ export function buildJudgeRequest(input: {
 	mode?: "plan" | "execution";
 	observedResults?: unknown;
 	structuralCheck?: CheckResult;
+	hostContext?: { providedMaterials: unknown; answers: unknown };
 }): InferenceRequest {
 	const mode = input.mode ?? "plan";
 	if (mode === "execution" && input.observedResults === undefined)
@@ -71,6 +73,14 @@ planモードでは計画が依頼を満たせるかだけを評価し、実ツ�
 			providedMaterials: input.providedMaterials,
 			cards: input.cards,
 			candidate: input.candidate,
+			...(input.hostContext
+				? {
+						hostContext: {
+							providedMaterials: input.hostContext.providedMaterials,
+							answers: input.hostContext.answers,
+						},
+					}
+				: {}),
 			...(input.structuralCheck
 				? {
 						structuralCheck: {
@@ -116,6 +126,7 @@ export function buildRecordedJudgeRequest(input: {
 	nativeSchema: boolean;
 	/** The recorded compose condition, never inferred from output wording. */
 	hostReading?: boolean;
+	hostMessage?: string;
 }): InferenceRequest {
 	const derived = input.hostReading
 		? rederiveAuthoring("json", input.output, {
@@ -140,6 +151,15 @@ export function buildRecordedJudgeRequest(input: {
 		providedMaterials: input.providedMaterials,
 		cards: input.cards,
 		candidate: parsed.ok ? parsed.outcome : { raw: input.output },
+		...(input.hostMessage === undefined
+			? {}
+			: {
+					hostContext: readHostMessage(
+						input.hostMessage,
+						input.request,
+						input.cards,
+					),
+				}),
 		...(parsed.ok && parsed.outcome.kind === "ready"
 			? {
 					structuralCheck: checkDefinition(

@@ -1,0 +1,565 @@
+{
+	"rubric_version": "1.1.0",
+	"mode": "technical",
+	"depth": "deep",
+	"technical_profile": "library",
+	"assessment_kind": "re-evaluated",
+	"target": {
+		"locator": "/Users/y.noguchi/Code/eumenes_pipeline",
+		"snapshot": "565da68cb9fd09d4f5982d09130b49824e86c7a3 + implementation.patch; source SHA-256 3f3281f60e40aaea6b17a8554a3debc494dbf10f8f940c2a9a8b9f1e2e30a5f9",
+		"reviewed_at": "2026-11-08",
+		"stage": "pilot library and offline evaluation harness",
+		"scope": "前回と同じtechnical/deep/library、全30基準・同じ重み。src公開契約、bench主要入力・生成・保存・採点・再生、配布と利用側更新を調査。周辺CLIはリスク抽出調査。CIは実装・運用の対象外だがautomation基準は除外せず2。実ホスト実行、Router編集、実モデルAPI、新しい予算、未使用ケースでの意味品質、反復業務の便益は対象外。Bun 1.4.4/macOS arm64。未コミット変更をpatchと全source content identityで固定。"
+	},
+	"evidence": [
+		{
+			"id": "E01",
+			"kind": "code",
+			"locator": "src/{catalog,check,ports,contracts/*,internal/json}.ts; bench/mock/guard.test.ts @ source-identity.json",
+			"observed_at": "2026-11-08",
+			"observation": "srcはzodと内部だけに依存し、ES2022/types[]の配布ビルドと境界guardで強制。8手順・直列・原文・入口・型・状態の契約を検査し、意味と実行権限はLLM/hostへ残す。",
+			"scope": "公開経路をinput→check→plan→host contract→completed採用まで追跡。実hostの実装保証ではない。"
+		},
+		{
+			"id": "E02",
+			"kind": "execution",
+			"locator": "evidence/{baseline-check,check-all,bench-verify}.log; verification.json",
+			"observed_at": "2026-11-08",
+			"observation": "bun run check:allは変更前428、変更後444件成功。型・配布型・lint・整形も成功。bun run bench:verify --db :memory:は87/87、外部到達0。全exit 0、Bun1.4.4/Darwin arm64。",
+			"scope": "fixtureと固定出力の契約試験。モデル精度/実ツール成功率ではない。"
+		},
+		{
+			"id": "E03",
+			"kind": "execution",
+			"locator": "evidence/catalog-before-after.log; evidence/catalog-probe.ts.txt; src/catalog.test.ts",
+			"observed_at": "2026-11-08",
+			"observation": "git show HEADの旧createCatalogViewと現実装を同じ入力で対照。同じversion下で旧版はtoolchain revisionがmutatedへ変化、新版は@1を保持。nested schema/readonly map/未実行getter/特殊キーも検証。probe exit0。",
+			"scope": "任意の独自CatalogViewはhost側の責任。Proxyによる任意コード実行から隔離する機能ではない。"
+		},
+		{
+			"id": "E04",
+			"kind": "execution",
+			"locator": "evidence/duplicate-before.log; bench/infer/run-api.test.ts; bench/store/api-claims.test.ts; evidence/integration.log",
+			"observed_at": "2026-11-08",
+			"observation": "改修前の競合は2件目のprovider呼出しが通り回帰が失敗(exit1)。改修後は全送信前の永続claimとwx markerで同時実行・再open・別DBの同じslotを拒否。DB v1/v2からv3移行とclaim更新/削除/REPLACE拒否も検証。",
+			"scope": "slot namespaceはcanonical path。意図的に別sessionへ複写した再実行は明示判断が必要。失敗claimは自動解除しない。"
+		},
+		{
+			"id": "E05",
+			"kind": "execution",
+			"locator": "evidence/process-recovery.log; scripts/{verify-recovery,fixtures/api-crash-child}.ts; bench/infer/recovery.ts",
+			"observed_at": "2026-11-08",
+			"observation": "bun run verify:recovery exit0。送信前・費用枠確保後・DB確定後・source公開後・record公開後・正常完了と実2process競合の7条件。子がexit23で終了し別接続から診断/復旧。未送信/成否不明/確定を区別、確定だけ無再送復元、費用台帳全バイト不変、各送信最大1回。source→recordの公開順序も確認。",
+			"scope": "fake provider、実API0。プロセス終了の検証でありOS電源断・ディスク故障・分散FS保証ではない。running ownerの復旧には操作者の終了確認を要する。"
+		},
+		{
+			"id": "E06",
+			"kind": "execution",
+			"locator": "scripts/{pack,release-source}.ts; scripts/release-source.test.ts; evidence/{release-boundaries,pack-check,pack}.log; artifacts/eumenes-pipeline-0.1.1-a632b79ceb85/manifest.json",
+			"observed_at": "2026-11-08",
+			"observation": "bun run pack:check/pack exit0。27入力のバイトsnapshotを隔離buildし入力変更を再照合。tar実内容33ファイルだけ。source drift/symlink/既存empty target/不正名拒否。配布物checksumとmanifestがそろったdirectoryのみ公開し既存物を保持。",
+			"scope": "新tar SHA4ef1c90d1f5e7c5d333309a541cdfe7ede4cae5651964c4016c4f011ba02f3ee、dirty:true。署名配布や本体への配置ではない。"
+		},
+		{
+			"id": "E07",
+			"kind": "execution",
+			"locator": "evidence/lifecycle.log; scripts/{consumer,verify-lifecycle}.ts",
+			"observed_at": "2026-11-08",
+			"observation": "bun run verify:lifecycle --current artifacts/eumenes-pipeline-0.1.1-a632b79ceb85/manifest.json --previous artifacts/eumenes-pipeline-0.1.0-ce2eb2248bc6/manifest.json exit0。1個の空consumerで0.1.0→0.1.1→0.1.0を実install/typecheck/execute。各回不適合契約を意図的に拒否、新版はsourceとのcorpus一致も要求。",
+			"scope": "types[]/ES2022、scripts無効、子envはPATHのみ。既存host配置とそのadapterの更新は未実施。"
+		},
+		{
+			"id": "E08",
+			"kind": "execution",
+			"locator": "scripts/contract-corpus{,.test}.ts; evidence/corpus-controls.log; evidence/pack.log",
+			"observed_at": "2026-11-08",
+			"observation": "1〜8手順、ID全単射変換、不正参照/順序/引数/原文、重複JSONキー、特殊キー、hook不実行、確定結果だけ採用を同じAPI corpusでsourceとtarballへ実行。原文検査を外す、loose JSON.parse、全状態採用の3negative controlsが失敗することも確認。",
+			"scope": "構造契約の不変条件でありタスク意味の正解をコード化しない。乱数fuzzや全APIの形式証明ではない。"
+		},
+		{
+			"id": "E09",
+			"kind": "execution",
+			"locator": "bench/cases/producer{,.test}.ts; bench/format/native-input.test.ts; evidence/integration.log",
+			"observed_at": "2026-11-08",
+			"observation": "生成入力を新しいwhitelist objectへ構築。goldだけ変更して全prompt bytes同一、gold getterが未実行。fixed-host-messageをrequest/cards一致後に原文のまま送信し資料本文/回答を保持。準備→再生→採点→judge→export→bundle結合に成功。",
+			"scope": "合成fixtureの配線試験。独立作成した未使用ケースもlive生成も追加しておらず、質問への回答を本体の同じ実行へ接続した証拠ではない。"
+		},
+		{
+			"id": "E10",
+			"kind": "execution",
+			"locator": "evidence/historical-replay.log; evidence/historical-replay.ts.txt",
+			"observed_at": "2026-11-08",
+			"observation": "原DBをreadonly VACUUM INTOし2sessionだけ一時コピー、bun replay script exit0。Luna24+Sonnet24のsummary・exportセル一致、score480行一致。元API出所のrequestを検証して再生成したjudge入力96件のdigest一致。元DB/出力/ケースは変更しない。",
+			"scope": "既見の診断集合の互換性証拠だけ。新しいモデル品質・未見精度・実ツール成績ではない。"
+		},
+		{
+			"id": "E11",
+			"kind": "execution",
+			"locator": "bench/cli/performance.ts; evidence/performance.log",
+			"observed_at": "2026-11-08",
+			"observation": "bun run bench:performance --db :memory: exit0。従来4条件各1000sampleは既定p95<=5ms。追加3条件各200sampleは事前定義p95<=100ms/RSS<=512MiB。最大引数8手順p95 17.16ms/RSS約76.2MiB、32key schema p951.35ms、1000cards p951.32ms/build12.35ms。",
+			"scope": "ローカル検査処理だけ。LLM/host end-to-end latency・実費・長期リークは未測定。RSSはsampled値。"
+		},
+		{
+			"id": "E12",
+			"kind": "execution",
+			"locator": "evidence/dependencies.json; evidence/audit-{all,runtime}.{json,stderr}; bun.lock; vendor/router/manifest.json; docs/evaluation.md",
+			"observed_at": "2026-11-08",
+			"observation": "bun audit --json、bun audit --production --jsonともexit0で{}。直接runtime1/dev6と当環境のtransitive5の版/利用条件を実package metadataから記録。固定Router tarのSHAがmanifestと一致、lockは変更なし。7日ルール、scripts無効、更新時の検証手順を維持。",
+			"scope": "registryに既知として登録されたadvisoryの照合。検出0は未知脆弱性や全到達経路の不在を保証しない。依存更新の長期実績は今回の根拠にしない。"
+		},
+		{
+			"id": "E13",
+			"kind": "code",
+			"locator": "bench/format/{run,types,derive,evaluate-attempt,repair-prompt}.ts; bench/export/{export,cross-check,render,types}.ts @ source-identity.json",
+			"observed_at": "2026-11-08",
+			"observation": "runを運転・trial管理とparse/check/mock/score、修復入力、再導出、型へ分離。exportをDB再構成・summary照合・Markdown出力へ分離。judge/exportはrunnerを介さず共通再導出へ依存。旧exportを再exportし入出力を維持。",
+			"scope": "責務の分離を確認。行数の減少だけでは採点せずE10の旧記録一致で対照。runnerにはなお複数stage運転が残り、長期保守コストは未測定。"
+		},
+		{
+			"id": "E14",
+			"kind": "code",
+			"locator": "bench/{mock/guard,infer/{api,api-config,muse-exec},store/{api-budget,work-db}}.ts and corresponding tests; src/contracts/limits.ts; evidence/check-all.log",
+			"observed_at": "2026-11-08",
+			"observation": "公式HTTPS endpoint/redirect拒否、限定process argv、request/response容量、timeout、秘匿化、送信前予算reserve/不明usage保持、append-only triggers、offered/runnableと状態制約をcallerと異常系試験で確認。",
+			"scope": "ローカルtrusted checkoutでの境界。host実権限や実APIの攻撃耐性、悪意ある同OS操作者によるDB書換えまで保証しない。"
+		},
+		{
+			"id": "E15",
+			"kind": "code",
+			"locator": "src/internal/json.ts; bench/infer/{api-recording,run-api,recovery}.ts; scripts/{consumer,pack,verify-lifecycle}.ts; E03/E05/E07/E08",
+			"observed_at": "2026-11-08",
+			"observation": "hook-free copyは引数とcatalogの2用途、recording DTOは正常保存と復旧の2経路、consumer検査はpackとupdate/rollbackで実利用。共通契約を別DB観測・元コード対照・実tarで確認。一般frameworkや意味分類器は追加していない。",
+			"scope": "用途の異なる採点と生成には別DTOを維持し、共通化のためにgoldや実行権限を拡張しない。"
+		}
+	],
+	"claims": [
+		{
+			"id": "C01",
+			"type": "Fact",
+			"statement": "追加6項目とPipeline所有の既存A04/A05/A06を実装し、契約・復旧・配布・旧記録の受入を通した。",
+			"evidence_ids": [
+				"E03",
+				"E04",
+				"E05",
+				"E06",
+				"E07",
+				"E08",
+				"E09",
+				"E10",
+				"E11",
+				"E12",
+				"E13"
+			],
+			"limitations": "host受入/未使用case実測/本体配置/ROIは含まない。"
+		},
+		{
+			"id": "C02",
+			"type": "Unknown",
+			"statement": "通常host設定で複合作業→質問→同じ実行再開→正確な最終成果物の配送が安定するか。",
+			"limitations": "hostとRouterは編集せず実行もしていない。A01として別途受入が必要。"
+		},
+		{
+			"id": "C03",
+			"type": "Unknown",
+			"statement": "同じhost入力条件・独立固定した未使用ケースにおけるモデル別の成果物精度。",
+			"limitations": "今回用意したのは入力固定と配線。旧24件は既見の診断集合で新評価へ転用しない。"
+		},
+		{
+			"id": "C04",
+			"type": "Inference",
+			"statement": "コードはcontractと状態を検証し、意味判断はLLMに残す設計を維持した。",
+			"evidence_ids": ["E01", "E09", "E13", "E15"],
+			"limitations": "キーワードによるルーティングも本体計画器の意味精度も今回変更していない。"
+		},
+		{
+			"id": "C05",
+			"type": "Fact",
+			"statement": "今回実モデルAPI呼出し0、本体/Router/CI/依存版の変更0。",
+			"evidence_ids": ["E02", "E05", "E07", "E10", "E11", "E12"],
+			"limitations": "auditとconsumer dependency installにはregistry通信がある。0外部到達は通常のbench:verify laneについての記録。"
+		}
+	],
+	"findings": [
+		{
+			"id": "N01",
+			"status": "withdrawn",
+			"baseline_status": "confirmed",
+			"resolution": "fixed-and-verified",
+			"severity": "Medium",
+			"priority": "P1",
+			"priority_reason": "次の該当bench/配布で依存する前に修正。",
+			"confidence": "High",
+			"title": "catalog版が同じでも入力alias経由で内容が変わる",
+			"root_cause": "入力recordの参照を保持",
+			"condition": "登録recordをview作成後に変更",
+			"consequence": "検査と表示card/実行revisionが乖離",
+			"counterevidence": "正常系と既存追記トリガーは維持。対照試験で修正前後の差を確認。",
+			"fix": "hook-free detached immutable snapshot",
+			"verification": "参照evidenceの修正前対照/障害注入と変更後通し成功。",
+			"evidence_ids": ["E03", "E08"],
+			"withdrawal_reason": "コードと受入で解消。新snapshotの未解消指摘ではない。",
+			"impacts": [
+				{
+					"track": "technical",
+					"dimension": "architecture",
+					"criterion": "flow",
+					"reason": "検査と表示card/実行revisionが乖離"
+				}
+			]
+		},
+		{
+			"id": "N02",
+			"status": "withdrawn",
+			"baseline_status": "confirmed",
+			"resolution": "fixed-and-verified",
+			"severity": "Medium",
+			"priority": "P1",
+			"priority_reason": "次の該当bench/配布で依存する前に修正。",
+			"confidence": "High",
+			"title": "同じ要求へ同時に有料送信できる",
+			"root_cause": "保存fileの事前existsだけで送信ownerがない",
+			"condition": "同じsession/phase/nameの並行実行",
+			"consequence": "重複送信と余分な費用枠",
+			"counterevidence": "正常系と既存追記トリガーは維持。対照試験で修正前後の差を確認。",
+			"fix": "永続claimとfile markerを送信前に確保",
+			"verification": "参照evidenceの修正前対照/障害注入と変更後通し成功。",
+			"evidence_ids": ["E04", "E05"],
+			"withdrawal_reason": "コードと受入で解消。新snapshotの未解消指摘ではない。",
+			"impacts": [
+				{
+					"track": "technical",
+					"dimension": "correctness",
+					"criterion": "concurrency",
+					"reason": "重複送信と余分な費用枠"
+				}
+			]
+		},
+		{
+			"id": "N03",
+			"status": "withdrawn",
+			"baseline_status": "confirmed",
+			"resolution": "fixed-and-verified",
+			"severity": "Medium",
+			"priority": "P1",
+			"priority_reason": "次の該当bench/配布で依存する前に修正。",
+			"confidence": "High",
+			"title": "結果file公開失敗で確定結果を回収できない",
+			"root_cause": "結果保存と報告完了の境界が未分離",
+			"condition": "provider成功後のfile障害/終了",
+			"consequence": "正本の欠損と再送判断の不確実さ",
+			"counterevidence": "正常系と既存追記トリガーは維持。対照試験で修正前後の差を確認。",
+			"fix": "DB確定を先に保存、source→record公開、限定doctor復元",
+			"verification": "参照evidenceの修正前対照/障害注入と変更後通し成功。",
+			"evidence_ids": ["E05", "E09"],
+			"withdrawal_reason": "コードと受入で解消。新snapshotの未解消指摘ではない。",
+			"impacts": [
+				{
+					"track": "technical",
+					"dimension": "reliability",
+					"criterion": "recovery",
+					"reason": "正本の欠損と再送判断の不確実さ"
+				}
+			]
+		}
+	],
+	"tracks": {
+		"technical": {
+			"dimensions": {
+				"architecture": {
+					"criteria": {
+						"boundaries": {
+							"status": "assessed",
+							"value": 4,
+							"confidence": "High",
+							"evidence_ids": ["E01", "E06", "E07", "E13"],
+							"rationale": "公開src/bench/hostの依存方向をguard・ES2022 consumer・実tarで強制。今回の保存/採点/出力変更を責務別へ移し境界外依存を持ち込まなかった。",
+							"countercheck": "空consumerと配布buildはBun/DOM型を与えずに通す。抽出したnative入力変更は既存48caseを変えない。",
+							"anchor_support": "複数種類の変更を実施し、境界guardと独立consumerが契約を確認した。残るhostadapterはscope外。"
+						},
+						"flow": {
+							"status": "assessed",
+							"value": 4,
+							"confidence": "High",
+							"evidence_ids": ["E03", "E04", "E05", "E09"],
+							"rationale": "catalog snapshot、送信所有権→費用枠→DB確定→source→record→reportの順序と派生物の正本を明示し、失敗時に未確定を成功扱いしない。",
+							"countercheck": "2実processの競合とDB確定直後の自己終了を、保存前例外試験とは別に検証。",
+							"anchor_support": "永続化とfile公開の実境界を跨いだ不変条件を7条件で確認。電源断は対象外。"
+						},
+						"fit": {
+							"status": "assessed",
+							"value": 3,
+							"confidence": "High",
+							"evidence_ids": ["E01", "E09", "E11", "E13"],
+							"rationale": "8手順・直列・host portに合わせ、意味判断をLLMへ残した。最大引数・catalog1000の検査に余裕があり、不要な実行frameworkを追加しない。",
+							"countercheck": "max規模fixtureは通るが本体の通常8秒や実ツールの利用規模は根拠にしない。"
+						}
+					}
+				},
+				"correctness": {
+					"criteria": {
+						"contracts": {
+							"status": "assessed",
+							"value": 4,
+							"confidence": "High",
+							"evidence_ids": ["E01", "E03", "E08", "E09", "E10"],
+							"rationale": "入出力、原文、参照、引数、状態採用を境界corpusとnative結合で検証。sourceと梱包APIで同じ契約を満たし旧採点も維持。",
+							"countercheck": "原文検査を外したcontrolと全状態採用controlが実際に落ちる。",
+							"anchor_support": "公開契約の有効・無効・状態遷移を別の利用側から実行し、480旧score行とも対照。意味充足はLLM評価の範囲。"
+						},
+						"edge_cases": {
+							"status": "assessed",
+							"value": 4,
+							"confidence": "High",
+							"evidence_ids": ["E03", "E08", "E11", "E14"],
+							"rationale": "1/8手順、ID変換、不正参照/重複key、特殊key、hidden hook、schema/容量の限界を対照し入力に依存する専用分岐を増やさない。",
+							"countercheck": "loose JSON reader controlと旧可変catalogの実対照が期待どおり失敗。",
+							"anchor_support": "通常の例とは異なる不変変換・攻撃的入力が実tarの同じAPIでも確認できた。全入力の形式証明は行わない。"
+						},
+						"concurrency": {
+							"status": "assessed",
+							"value": 3,
+							"confidence": "High",
+							"evidence_ids": ["E04", "E05", "E06", "E14"],
+							"rationale": "要求slotのDB/file占有、費用予約競合、結果確定前後と派生file公開、取消後の不採用を検証し通常の競合を抑えた。",
+							"countercheck": "2process/別DBと再openを対照。分散FS競合や電源断後のdirectory永続性は検証範囲外。"
+						}
+					}
+				},
+				"security": {
+					"criteria": {
+						"access": {
+							"status": "assessed",
+							"value": 3,
+							"confidence": "Medium",
+							"evidence_ids": ["E01", "E02", "E04", "E14"],
+							"rationale": "offered/runnable制約、許可endpoint/argv、claimのoutput境界をcallerと拒否試験で確認。通常offline到達0を維持。",
+							"countercheck": "許可を広げたwrapperで検査を迂回しない。実hostの権限・悪意ある同OS利用者は対象外。"
+						},
+						"input_secrets": {
+							"status": "assessed",
+							"value": 3,
+							"confidence": "Medium",
+							"evidence_ids": ["E03", "E08", "E09", "E14"],
+							"rationale": "hook-free plain data、goldのwhitelist DTO、容量制限、APIキー反射のredaction、子envを制限する。",
+							"countercheck": "gold getter未実行とsecretを反射する既存異常系を確認。任意JS Proxyの隔離や実host prompt injection耐性は主張しない。"
+						},
+						"abuse": {
+							"status": "assessed",
+							"value": 3,
+							"confidence": "Medium",
+							"evidence_ids": ["E04", "E05", "E11", "E14"],
+							"rationale": "構造/応答/時間/費用の限界と再送防止を境界条件で実行。未知usageを0に置かず費用枠を保持。",
+							"countercheck": "競合相手を拒否してfake provider1回。恒久claimを自動解除せず別sessionへの再試行は操作者判断と明記。"
+						}
+					}
+				},
+				"reliability": {
+					"criteria": {
+						"failure": {
+							"status": "assessed",
+							"value": 4,
+							"confidence": "High",
+							"evidence_ids": ["E04", "E05", "E09", "E14"],
+							"rationale": "provider/公開/summary/report失敗を明示し、確定済DB結果を後続file失敗で未確定へ戻さない。未処理trialも終端化する。",
+							"countercheck": "正常return直後だけでなく送信前・reserve後・確定後の実process終了を別観測。",
+							"anchor_support": "外部効果前中後と派生物の失敗で保存状態を観測。成否不明は明示的不明として保ち成功を推測しない。"
+						},
+						"recovery": {
+							"status": "assessed",
+							"value": 4,
+							"confidence": "High",
+							"evidence_ids": ["E04", "E05", "E07", "E10"],
+							"rationale": "実終了→再open→診断→確定結果の無再送復元→記録再生を検証し、既存recordは改変しない。費用台帳を保持。",
+							"countercheck": "不明結果は復元/再送しない。runningは終了確認を要し、legacy出所/異なる既存証拠を上書きしない。",
+							"anchor_support": "7実process条件とpublication失敗後のfull replayが同じ正本を使う。自動業務再開ではなくbench結果復旧の契約。"
+						},
+						"resilience": {
+							"status": "assessed",
+							"value": 3,
+							"confidence": "Medium",
+							"evidence_ids": ["E05", "E11", "E14"],
+							"rationale": "APIのtimeout/応答制限/予算不足、未知usage、最大入力負荷で制御された停止・復元を確認。",
+							"countercheck": "現実provider outage、長期連続負荷、OS電源断は模擬しておらず4にしない。"
+						}
+					}
+				},
+				"maintainability": {
+					"criteria": {
+						"clarity": {
+							"status": "assessed",
+							"value": 3,
+							"confidence": "High",
+							"evidence_ids": ["E01", "E09", "E13"],
+							"rationale": "運転・評価・入力・再導出・DB再構成・照合・表示の責務と正本を関数/ファイルに対応させ、公開exportを維持。",
+							"countercheck": "旧48caseとnative結合を対照。旧runnerの全stageを一律分割せず運転責務を残す。"
+						},
+						"change": {
+							"status": "assessed",
+							"value": 3,
+							"confidence": "High",
+							"evidence_ids": ["E03", "E04", "E09", "E10", "E13"],
+							"rationale": "今回のsnapshot/送信所有権/固定host入力/保存失敗の実変更を局所化し、既存scoreとjudge bytesの退行を検出可能にした。",
+							"countercheck": "元API要求96件を出所から復元して比較し、単なる同じhelper内の期待値一致に頼らない。"
+						},
+						"debt": {
+							"status": "assessed",
+							"value": 3,
+							"confidence": "Medium",
+							"evidence_ids": ["E05", "E10", "E13", "E15"],
+							"rationale": "責務混在を分離しframeを増やさず共通機構を複数の実利用側で使う。追加された障害/配布検査は実不具合と対応する。",
+							"countercheck": "bench総量やテスト数の削減を成果にしない。長期変更工数の実績はないため4は付けない。"
+						}
+					}
+				},
+				"common_components": {
+					"criteria": {
+						"duplication": {
+							"status": "assessed",
+							"value": 4,
+							"confidence": "High",
+							"evidence_ids": ["E05", "E08", "E09", "E10", "E15"],
+							"rationale": "plan再導出、API recording、copy、consumerの同じ契約を正常・judge/export・復旧・tarで使い分け、挙動の分岐を抑えた。",
+							"countercheck": "480旧score/96judgeの別出所照合、DB由来復旧と原file一致、source/tar同一corpus。",
+							"anchor_support": "共有を実際に使う独立した経路から同じ不変条件を検証。意味評価と生成は別DTOを維持。"
+						},
+						"reuse": {
+							"status": "assessed",
+							"value": 4,
+							"confidence": "High",
+							"evidence_ids": ["E03", "E05", "E07", "E08", "E15"],
+							"rationale": "既存strict reader/schema/checkをsourceとartifact corpusで再利用。hook-free copyはarguments/catalog、consumer検査はpack/lifecycle、recordingはlive/restoreの実2用途。",
+							"countercheck": "共通copy前のcatalog変化、別DBによる復元、実tar更新/rollbackという異なる観測で契約維持を確認。",
+							"anchor_support": "複数actual consumerで重複責務を減らし、共通部を壊す3negative controlsも検出。単なる関数の共通名だけを根拠にしない。"
+						},
+						"abstraction": {
+							"status": "assessed",
+							"value": 3,
+							"confidence": "High",
+							"evidence_ids": ["E01", "E13", "E15"],
+							"rationale": "共通化はデータcopy/結果DTO/consumerに限定し新たな意味判断frameworkを置かない。型と純粋関数の直接依存を維持。",
+							"countercheck": "段階の異なるtriage/repairを無理に1抽象へ統合しない。長期的な拡張costの実績は未観測。"
+						}
+					}
+				},
+				"testing": {
+					"criteria": {
+						"risk_coverage": {
+							"status": "assessed",
+							"value": 4,
+							"confidence": "High",
+							"evidence_ids": ["E02", "E04", "E05", "E07", "E08", "E09", "E10"],
+							"rationale": "公開境界、不変変換、データ漏れ、保存途中終了、競合、配布物、更新rollbackを横断して検証。",
+							"countercheck": "旧競合bugの実失敗、source/tar比較、fixtureとは独立な過去48caseで退行検出。",
+							"anchor_support": "重大境界を実process/実package/別出所のDBから実行した。liveツール品質はこの検査対象に含めない。"
+						},
+						"quality": {
+							"status": "assessed",
+							"value": 4,
+							"confidence": "High",
+							"evidence_ids": ["E03", "E04", "E08", "E10"],
+							"rationale": "修正前失敗と3negative controlsを実行し、結果/副作用/不変条件を確認。テスト数自体を品質指標にしない。",
+							"countercheck": "旧catalog moduleと現moduleを対照し、480scoreと96元requestの固定値を別経路から照合。",
+							"anchor_support": "保護を外した3controlが必ず落ちる証拠と実不具合の前後差があり、実装を写すだけのassertionを避けた。"
+						},
+						"automation": {
+							"status": "assessed",
+							"value": 2,
+							"confidence": "High",
+							"evidence_ids": ["E02", "E05", "E06", "E07"],
+							"rationale": "型/lint/整形/testと明示release/recovery commandsを手元で再現できる。",
+							"countercheck": "CIは依頼どおり追加/実行しない。自動継続実行の実績がないため4相当の主張はしない。"
+						}
+					}
+				},
+				"supply_chain": {
+					"criteria": {
+						"dependencies": {
+							"status": "assessed",
+							"value": 3,
+							"confidence": "Medium",
+							"evidence_ids": ["E06", "E12", "E14"],
+							"rationale": "固定版/lock、tar source/checksum、runtime/devの棚卸し、登録済advisoryの照合、7日ルールと更新時の検証手順を確認。",
+							"countercheck": "audit0は既知報告だけで、未知脆弱性や将来更新の安全性は保証しない。依存更新の長期実績がなく4にしない。"
+						},
+						"build_release": {
+							"status": "assessed",
+							"value": 4,
+							"confidence": "High",
+							"evidence_ids": ["E06", "E07", "E08"],
+							"rationale": "source snapshot隔離build、drift再照合、actual tar allowlist、consumer contract corpus、完全directory公開、hash検証での更新/rollbackを実行。",
+							"countercheck": "入力変更/入力symlink/既存target保持、不適合契約controlを対照。本体配置や公開registry署名は対象外。",
+							"anchor_support": "実生成物から空consumerへ導入し旧新旧を型/実行検証、sourceとartifactの一致も観測。27入力digest/dirty状態をmanifestに明示。"
+						},
+						"license": {
+							"status": "assessed",
+							"value": 3,
+							"confidence": "Medium",
+							"evidence_ids": ["E06", "E12"],
+							"rationale": "配布本体MIT、runtime zod MIT、dev/transitiveのMIT/ISC/Apache2を実metadataから識別。runtimeとbenchを分離しtarにLICENSEを含める。",
+							"countercheck": "registry metadataとlocal manifestの照合までで全依存の法的レビューや完全SBOM認証ではない。"
+						}
+					}
+				},
+				"performance": {
+					"criteria": {
+						"budget": {
+							"status": "assessed",
+							"value": 3,
+							"confidence": "High",
+							"evidence_ids": ["E11"],
+							"rationale": "従来5msの4条件を維持し、最大引数/schema幅/catalog成長に追加予算を事前指定。全7条件が余裕を持って通る。",
+							"countercheck": "最大入力のp95は17.16msで通常caseより遅いと表示し、LLM/hostの8秒や実費へ外挿しない。"
+						},
+						"hot_path": {
+							"status": "assessed",
+							"value": 3,
+							"confidence": "High",
+							"evidence_ids": ["E01", "E03", "E11"],
+							"rationale": "8手順×最大引数と1000catalogでcopy/check/schemaの処理量を測定。snapshot buildとcheckの時間を分けた。",
+							"countercheck": "catalog1000build12.35msも報告。ベンチ単発値から長期メモリリークや実host最適化は推測しない。"
+						},
+						"measurement": {
+							"status": "assessed",
+							"value": 3,
+							"confidence": "High",
+							"evidence_ids": ["E11"],
+							"rationale": "固定warmup/sample/予算とDB run記録で局所性能を再現でき、通常4条件を減らさず3境界負荷を追加。",
+							"countercheck": "ローカルmacOSのみ、sampled RSS、繰り返し本番観測/CI警報の実績はないので4を付けない。"
+						}
+					}
+				},
+				"operability": {
+					"criteria": {
+						"signals": {
+							"status": "assessed",
+							"value": 4,
+							"confidence": "High",
+							"evidence_ids": ["E04", "E05", "E09", "E14"],
+							"rationale": "doctorが未送信/不明/確定、未settle費用枠、欠損file、禁止retryを区別し、原runをparentに復旧を追記。report失敗をcompletedにしない。",
+							"countercheck": "readonly診断を既定とし、確認なしのrunning復旧を拒否。3状態とfile障害を実終了後に観測。",
+							"anchor_support": "実7条件から操作者が次の処置を選べる診断を検証。privateキーは渡さず出力しない。実hostのUIは対象外。"
+						},
+						"lifecycle": {
+							"status": "assessed",
+							"value": 4,
+							"confidence": "High",
+							"evidence_ids": ["E05", "E06", "E07"],
+							"rationale": "fresh install→update→rollbackとoffline復旧を実際の配布物/DBで検証し、旧artifactを上書きしない。",
+							"countercheck": "不適合契約を各installで拒否、未確定結果は復旧成功扱いしない。本体配置/無断process停止はしない。",
+							"anchor_support": "0.1.0→0.1.1→0.1.0の全段階で型・実行成功。実終了後のDB復旧と停止確認手順も実行。"
+						},
+						"interaction": {
+							"status": "assessed",
+							"value": 3,
+							"confidence": "Medium",
+							"evidence_ids": ["E01", "E05", "E07", "E09"],
+							"rationale": "SDK/bench利用者が明示契約、固定host入力、診断と限定復元を使える。CLIには破壊的な自動再試行を置かない。",
+							"countercheck": "native入力結合は合成例。実ユーザーの質問再開/最終画面受入、アクセシビリティ等の本体操作は今回の根拠にしない。"
+						}
+					}
+				}
+			}
+		}
+	}
+}

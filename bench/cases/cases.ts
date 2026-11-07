@@ -47,6 +47,8 @@ export const evalCase = z.strictObject({
 	id: z.string().regex(/^[a-z][a-z0-9-]{0,59}$/),
 	/** The user's request, verbatim. The only part of a case the composing side ever sees. */
 	request: z.string().min(1).max(8000),
+	/** Model-visible source message, not a gold answer. Legacy cases deliberately omit this. */
+	hostMessage: z.string().min(1).max(100_000).optional(),
 	/** Materials the user hands over together with the request (rides with the request reference). */
 	providedMaterials: z
 		.array(

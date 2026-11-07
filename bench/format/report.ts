@@ -1,5 +1,5 @@
 /** Aggregation and JSON presentation; no inference, database, or execution lifecycle. */
-import { writeFileSync } from "node:fs";
+import { writeFileAtomic } from "../store/files.ts";
 import { join } from "node:path";
 import type { FormatId } from "../formats/index.ts";
 import type { CaseScore } from "../scoring/score.ts";
@@ -16,7 +16,7 @@ import type {
 	FormatTriageSummary,
 	FormatEnumSummary,
 	EvaluatedAttempt,
-} from "./run.ts";
+} from "./types.ts";
 import type { prepareRunInputs, prepareRunCells } from "./prepare.ts";
 
 export const emptyGroup = (): FormatGroupSummary => ({
@@ -299,7 +299,7 @@ export function writeFormatSummary(
 		cells,
 	} = report;
 
-	writeFileSync(
+	writeFileAtomic(
 		join(sessionDir, "summary.json"),
 		`${JSON.stringify(
 			{
@@ -339,5 +339,6 @@ export function writeFormatSummary(
 			null,
 			"\t",
 		)}\n`,
+		true,
 	);
 }

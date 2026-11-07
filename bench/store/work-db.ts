@@ -17,9 +17,10 @@ import { canonicalJson, sha256 } from "../catalog/load.ts";
 import { sourceProvenance } from "../cases/provenance.ts";
 import type { MockCall } from "../mock/host.ts";
 import { API_BUDGET_SCHEMA } from "./api-budget.ts";
+import { API_CLAIMS_SCHEMA } from "./api-claims.ts";
 
 export const DEFAULT_WORK_DB = "data/work/bench.sqlite3";
-export const WORK_DB_VERSION = 2;
+export const WORK_DB_VERSION = 3;
 
 const SCHEMA_V1 = `
 CREATE TABLE runs(
@@ -213,11 +214,13 @@ export function openWorkDb(path: string = DEFAULT_WORK_DB): WorkDb {
 		db.transaction(() => {
 			db.exec(SCHEMA_V1);
 			db.exec(API_BUDGET_SCHEMA);
+			db.exec(API_CLAIMS_SCHEMA);
 			db.run(`PRAGMA user_version = ${WORK_DB_VERSION}`);
 		})();
-	} else if (version === 1) {
+	} else if (version === 1 || version === 2) {
 		db.transaction(() => {
-			db.exec(API_BUDGET_SCHEMA);
+			if (version === 1) db.exec(API_BUDGET_SCHEMA);
+			db.exec(API_CLAIMS_SCHEMA);
 			db.run(`PRAGMA user_version = ${WORK_DB_VERSION}`);
 		})();
 	} else if (version !== WORK_DB_VERSION) {
@@ -252,14 +255,28 @@ export function openWorkDb(path: string = DEFAULT_WORK_DB): WorkDb {
 			return runId;
 		},
 		finishRun(runId, status) {
-			changed(
-				db
+			db.transaction(() => {
+				const active = db
 					.query(
-						"UPDATE runs SET status = $status, finished_at = $at WHERE run_id = $runId AND status = 'running'",
+						"SELECT trial_id FROM trials WHERE run_id=? AND status='running' LIMIT 1",
 					)
-					.run({ status, at: iso(), runId }),
-				`finish run ${runId}`,
-			);
+					.get(runId);
+				if (status === "completed" && active)
+					throw new Error("cannot complete a run with running trials");
+				const at = iso();
+				if (active)
+					db.query(
+						"UPDATE trials SET status='interrupted', finished_at=?, error='parent run ended before this trial completed' WHERE run_id=? AND status='running'",
+					).run(at, runId);
+				changed(
+					db
+						.query(
+							"UPDATE runs SET status = $status, finished_at = $at WHERE run_id = $runId AND status = 'running'",
+						)
+						.run({ status, at, runId }),
+					`finish run ${runId}`,
+				);
+			}).immediate();
 		},
 		startTrial({ runId, caseId, condition, attempt, phase }) {
 			const trialId = crypto.randomUUID();

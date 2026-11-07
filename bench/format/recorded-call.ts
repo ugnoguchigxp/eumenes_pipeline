@@ -3,7 +3,7 @@
  * and only a matching recording is replayed. Callers keep their own error wording,
  * request JSON, and what a successful text means.
  */
-import { writeFileSync } from "node:fs";
+import { writeFileUnchanged } from "../store/files.ts";
 import { join } from "node:path";
 import type { InferenceRequest, InferenceResult } from "../../src/ports.ts";
 import { inferenceDigest, type RecordingFile } from "../infer/recorded.ts";
@@ -32,7 +32,7 @@ export async function resolveRecordedCall(input: {
 }): Promise<RecordedCall> {
 	const recording = input.files.get(input.fileName);
 	if (!recording) {
-		writeFileSync(
+		writeFileUnchanged(
 			join(input.requestsDir, input.fileName),
 			`${JSON.stringify(input.missingBody, null, "\t")}\n`,
 		);

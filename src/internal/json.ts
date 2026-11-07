@@ -1,29 +1,56 @@
 /** Literal JSON with bounded validation work; no application meaning is inferred here. */
 import type { JsonValue } from "../contracts/definition.ts";
+import { MAX_JSON_DEPTH } from "../contracts/limits.ts";
 
-/** Copy validated JSON data without consulting toJSON, getters, or inherited setters. */
-export function copyArguments(
-	value: Record<string, JsonValue>,
-): Record<string, JsonValue> {
-	const copy = (input: JsonValue): JsonValue => {
-		if (input === null || typeof input !== "object")
-			// Keep JSON.stringify's existing normalization of negative zero.
-			return typeof input === "number" && input === 0 ? 0 : input;
-		const output: JsonValue[] | Record<string, JsonValue> = Array.isArray(input)
+/** Own plain data only; metadata snapshots and validated arguments share the same hook-free copy. */
+export function copyJsonData<T>(value: T, freeze = false): T {
+	const active = new Set<object>();
+	const copy = (input: unknown, depth: number): unknown => {
+		if (depth > MAX_JSON_DEPTH)
+			throw new TypeError("data nesting exceeds limit");
+		if (
+			input === null ||
+			input === undefined ||
+			typeof input === "string" ||
+			typeof input === "boolean"
+		)
+			return input;
+		if (typeof input === "number" && Number.isFinite(input))
+			return input === 0 ? 0 : input;
+		if (typeof input !== "object" || active.has(input))
+			throw new TypeError("expected acyclic plain data");
+		if (
+			!Array.isArray(input) &&
+			Object.getPrototypeOf(input) !== Object.prototype &&
+			Object.getPrototypeOf(input) !== null
+		)
+			throw new TypeError("expected plain data");
+		active.add(input);
+		const output: unknown[] | Record<string, unknown> = Array.isArray(input)
 			? []
 			: {};
 		for (const key of Object.keys(input)) {
-			const property = Object.getOwnPropertyDescriptor(input, key)!;
+			const property = Object.getOwnPropertyDescriptor(input, key);
+			if (!property || !("value" in property))
+				throw new TypeError("data accessors are not supported");
 			Object.defineProperty(output, key, {
-				value: copy(property.value),
+				value: copy(property.value, depth + 1),
 				enumerable: true,
 				writable: true,
 				configurable: true,
 			});
 		}
-		return output;
+		active.delete(input);
+		return freeze ? Object.freeze(output) : output;
 	};
-	return copy(value) as Record<string, JsonValue>;
+	return copy(value, 0) as T;
+}
+
+/** Copy validated JSON data without consulting toJSON, getters, or inherited setters. */
+export function copyArguments(
+	value: Record<string, JsonValue>,
+): Record<string, JsonValue> {
+	return copyJsonData(value);
 }
 
 export function boundedArguments(value: unknown): boolean {

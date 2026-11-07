@@ -1,5 +1,6 @@
 /** Prepare the same blinded requests later reconstructed by the quality report. */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { writeFileUnchanged } from "../store/files.ts";
 import { join } from "node:path";
 import { loadBenchCatalog, canonicalJson } from "../catalog/load.ts";
 import { loadCases } from "../cases/cases.ts";
@@ -93,6 +94,7 @@ export function prepareJudgements(options: {
 			const request = buildRecordedJudgeRequest({
 				request: c.request,
 				providedMaterials: c.providedMaterials,
+				...(c.hostMessage === undefined ? {} : { hostMessage: c.hostMessage }),
 				cards: catalog.cards,
 				catalog: catalog.view,
 				output: recording.output,
@@ -107,9 +109,7 @@ export function prepareJudgements(options: {
 			return { name, promptDigest, content, target };
 		});
 		mkdirSync(dir, { recursive: true });
-		for (const p of prepared)
-			if (!existsSync(p.target))
-				writeFileSync(p.target, p.content, { flag: "wx", mode: 0o600 });
+		for (const p of prepared) writeFileUnchanged(p.target, p.content);
 		if (frozen) {
 			recordPreparedRequests(work, {
 				session: options.session,

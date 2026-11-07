@@ -105,20 +105,14 @@ import {
  * enabled). Off by default: a run without them is byte-for-byte the pre-staged
  * bench.
  */
-import { checkDefinition, type CheckResult } from "../../src/check.ts";
 import type { InferenceResult } from "../../src/ports.ts";
-import type { AuthoringOutcome } from "../../src/contracts/authoring.ts";
 import { CONTRACT_VERSION } from "../../src/contracts/record.ts";
-import { canonicalJson, type loadBenchCatalog } from "../catalog/load.ts";
+import type { loadBenchCatalog } from "../catalog/load.ts";
 import type { EvalCase } from "../cases/cases.ts";
 import { captureCases } from "../cases/provenance.ts";
-import { FORMAT_PARSERS, type FormatId } from "../formats/index.ts";
-import {
-	ID_NORMALIZE_VERSION,
-	validateAuthoring,
-} from "../formats/normalize-ids.ts";
-import type { ParseResult } from "../formats/outcome.ts";
-import { parseJsonWithRestore, RESTORE_ENGINE } from "../formats/restore.ts";
+import { type FormatId } from "../formats/index.ts";
+import { ID_NORMALIZE_VERSION } from "../formats/normalize-ids.ts";
+import { RESTORE_ENGINE } from "../formats/restore.ts";
 import {
 	COMPOSE_PURPOSE,
 	ENUM_PURPOSE,
@@ -128,247 +122,27 @@ import {
 	TRIAGE_PURPOSE,
 	type RecordingFile,
 } from "../infer/recorded.ts";
-import { runPlan } from "../mock/driver.ts";
-import { MockHost } from "../mock/host.ts";
-import type { AttemptResults } from "../scoring/evaluate.ts";
-import { scoreCase, type CaseScore } from "../scoring/score.ts";
 import { openWorkDb, DEFAULT_WORK_DB } from "../store/work-db.ts";
-import type { TokenizerProvenance } from "../tokens.ts";
-import { type ConditionSummary, type FormatCondition } from "./conditions.ts";
 import { CARDS_RENDERING, PROMPT_TEMPLATE_VERSION } from "./prompt.ts";
-import { parseHostOutput } from "./host-prompt.ts";
-import { bindSourceRequest } from "../../src/source-request.ts";
 import {
-	computeCoverage,
 	coverageErrorLine,
 	ENUM_TEMPLATE_VERSION,
-	stripItemMarkers,
-	type CoverageResult,
 	type EnumConclusion,
 	type WorkItem,
 } from "./enumerate.ts";
-import { TRIAGE_TEMPLATE_VERSION, type TriageVerdict } from "./triage.ts";
+import { TRIAGE_TEMPLATE_VERSION } from "./triage.ts";
 import { resolveRecordedCall } from "./recorded-call.ts";
 
-export const FORMAT_SCORER = "bench-format-v3";
-
-export type FormatCellStatus =
-	"scored" | "missing" | "digest-mismatch" | "inference-error";
-
-export type FormatCellReport = {
-	caseId: string;
-	format: FormatId;
-	fixtureDependent: boolean;
-	status: FormatCellStatus;
-	/** The parsed outcome satisfied the P0b `AuthoringOutcome` contract. */
-	authoringOk?: boolean;
-	/** The cell verdict: the scorer's `passed` gated by the authoring contract. */
-	passed?: boolean;
-	score?: CaseScore;
-	/** Tokens of system + prompt under the target family's tokenizer; null if unavailable. */
-	promptTokens: number | null;
-	/** Tokens of the recorded output; null when there is no output or no tokenizer. */
-	outputTokens: number | null;
-	/**
-	 * The composing attempt's parse was recovered by the syntax-restore stage.
-	 * Present only in restore runs (for scored cells); the raw output is unchanged.
-	 */
-	syntaxRestored?: boolean;
-	/**
-	 * The composing attempt's authoring gate was recovered by step-id normalization.
-	 * Present only in normalization runs (for scored cells); the raw output is unchanged.
-	 */
-	idsNormalized?: boolean;
-	/** The triage pre-pass conclusion this cell's prompt carried; present only in triage runs. */
-	triage?: { verdict: TriageVerdict; questions: string[] };
-	/**
-	 * Stage-A item coverage of the composing attempt (staged runs, ready
-	 * definitions only): how many enumerated items the steps cite, and which
-	 * item ids no step cites.
-	 */
-	coverage?: { total: number; covered: number; uncovered: string[] };
-	/** The one repair round of a mechanically failed cell; present only in repair runs. */
-	repair?: FormatCellRepair;
-};
-
-/** Run totals of the triage pre-pass; present only in triage runs. Counts are per case. */
-export type FormatTriageSummary = {
-	/** Cases the run covers (one triage call each). */
-	cases: number;
-	/** Cases whose triage call produced a usable conclusion. */
-	concluded: number;
-	proceed: number;
-	needsInput: number;
-	/** Cases with no triage recording (their composing cells are blocked as missing). */
-	missing: number;
-	digestMismatch: number;
-	/** Cases whose triage output was served but is not a valid verdict document. */
-	invalid: number;
-	/** Total triage prompt tokens over concluded/missing-counted calls; null when any could not be counted. */
-	promptTokens: number | null;
-	/** Total triage output tokens over the calls that produced an output; null likewise. */
-	outputTokens: number | null;
-};
-
-/** Run totals of the stage-A enumeration; present only in staged runs. Counts are per case. */
-export type FormatEnumSummary = {
-	/** Cases the run covers (one enumeration call each). */
-	cases: number;
-	/** Cases whose enumeration produced a usable item list. */
-	concluded: number;
-	/** Cases with no enumeration recording (their composing cells are blocked as missing). */
-	missing: number;
-	digestMismatch: number;
-	/** Cases whose enumeration output was served but is not a valid item list. */
-	invalid: number;
-	/** Enumerated items over the concluded cases. */
-	items: number;
-	/** Total enumeration prompt tokens; null when any could not be counted. */
-	promptTokens: number | null;
-	/** Total enumeration output tokens over the calls that produced an output; null likewise. */
-	outputTokens: number | null;
-};
-
-/** Run totals of the syntax-restore stage; present only in restore runs. */
-export type FormatRestoreSummary = {
-	/** Composing cells whose raw output failed the strict parser and were offered restore. */
-	attempted: number;
-	/** Of those, cells whose parse the restored text recovered. */
-	recovered: number;
-};
-
-/** Run totals of the step-id normalization stage; present only in normalization runs. */
-export type FormatNormalizeSummary = {
-	/** Composing cells whose authoring gate failed on step-id shape alone and were offered normalization. */
-	attempted: number;
-	/** Of those, cells whose gate the rewritten definition recovered. */
-	recovered: number;
-};
-
-/** The score aspects a repair round is compared on, before and after. */
-export type RepairVerdict = {
-	authoringOk: boolean;
-	passed: boolean;
-	state: boolean;
-	bundles: boolean;
-	materials: boolean;
-};
-
-export type FormatCellRepair = {
-	status: FormatCellStatus;
-	/** The composing attempt's verdict (mechanically failed by construction). */
-	before: RepairVerdict;
-	/** The repaired attempt's verdict; absent until a repair recording is scored. */
-	after?: RepairVerdict;
-	/** Tokens of the repair system + prompt; null if unavailable. */
-	promptTokens: number | null;
-	/** Tokens of the recorded repair output; null when there is none or no tokenizer. */
-	outputTokens: number | null;
-	/** The repair attempt's parse was recovered by syntax restore; present only in restore runs. */
-	syntaxRestored?: boolean;
-	/** The repair attempt's authoring gate was recovered by step-id normalization; present only in normalization runs. */
-	idsNormalized?: boolean;
-	/** Item coverage of the repaired attempt (staged runs); present when it was computed. */
-	coverageAfter?: { total: number; covered: number };
-};
-
-export type FormatRepairSummary = {
-	/** Mechanically failed cells that were offered one repair call. */
-	attempted: number;
-	scored: number;
-	missing: number;
-	digestMismatch: number;
-	inferenceErrors: number;
-	/** Passed count over the attempted cells, before and after repair. */
-	passedBefore: number;
-	passedAfter: number;
-	/** Total repair prompt tokens; null when any attempted cell could not be counted. */
-	promptTokens: number | null;
-	/** Total repair output tokens; null likewise. */
-	outputTokens: number | null;
-};
-
-export type FormatGroupSummary = {
-	cells: number;
-	scored: number;
-	missing: number;
-	digestMismatch: number;
-	inferenceErrors: number;
-	parseOk: number;
-	authoringOk: number;
-	/** Ready cells that reached `checkDefinition`, and how many passed it. */
-	checkAttempts: number;
-	checkOk: number;
-	stateMatch: number;
-	bundlesOk: number;
-	/** Cells whose plan ran on the mock, and how many completed with every step adopted. */
-	mockAttempts: number;
-	mockCompleted: number;
-	passed: number;
-};
-
-export type FormatRunReport = {
-	runId: string;
-	sessionDir: string;
-	/** The prompt condition the whole run was executed under. */
-	condition: ConditionSummary;
-	/** Where the run's token counts came from (never a model name baked into code). */
-	tokenizer: TokenizerProvenance;
-	cells: FormatCellReport[];
-	byFormat: Record<
-		FormatId,
-		{
-			catalogOnly: FormatGroupSummary;
-			fixtureDependent: FormatGroupSummary;
-			total: FormatGroupSummary;
-		}
-	>;
-	totals: FormatGroupSummary;
-	/** Repair totals over the attempted cells; present only in repair runs. */
-	repair?: FormatRepairSummary;
-	/** Syntax-restore totals over the composing cells; present only in restore runs. */
-	restore?: FormatRestoreSummary;
-	/** Step-id normalization totals over the composing cells; present only in normalization runs. */
-	normalize?: FormatNormalizeSummary;
-	/** Triage pre-pass totals; present only in triage runs. */
-	triage?: FormatTriageSummary;
-	/** Stage-A enumeration totals; present only in staged runs. */
-	staged?: FormatEnumSummary;
-};
-
-/**
- * The P0b contract gate lives in `bench/formats/normalize-ids.ts`
- * (`validateAuthoring`): a parsed outcome still has to be a valid
- * `AuthoringOutcome`, and — in normalization runs — a failure on step-id shape
- * alone gets the one deterministic rewrite described in the module header. On
- * failure the schema's own issues are kept (path + message, verbatim) — they are
- * the machine errors a repair round may be shown.
- */
-
-/** One evaluated attempt: everything the evaluator path produced for one output text. */
-export type EvaluatedAttempt = {
-	parse: ParseResult;
-	authored: AuthoringOutcome | null;
-	/** Authoring-schema issues (path + message) when the contract gate failed. */
-	authoringIssues: string[];
-	check?: CheckResult;
-	score: CaseScore;
-	/** The attempt verdict: the scorer's `passed` gated by the authoring contract. */
-	passed: boolean;
-	/** The strict parser failed on the raw text and syntax restore was offered (restore runs only). */
-	restoreAttempted: boolean;
-	/** The restored text recovered the parse; `parse` is the restored parse. */
-	syntaxRestored: boolean;
-	/** The authoring gate failed on step-id shape alone and normalization was offered (normalization runs only). */
-	normalizeAttempted: boolean;
-	/** The rewritten definition recovered the authoring gate; `authored` is the normalized outcome. */
-	idsNormalized: boolean;
-	/**
-	 * Stage-A item coverage of this attempt (staged runs, ready outcomes only),
-	 * computed from the raw parse BEFORE the markers were stripped for scoring.
-	 */
-	coverage?: CoverageResult;
-};
+import {
+	type FormatCellReport,
+	type FormatCellRepair,
+	type FormatRunOptions,
+	type FormatRunReport,
+	type EvaluatedAttempt,
+	type RepairVerdict,
+} from "./types.ts";
+export { FORMAT_SCORER } from "./types.ts";
+export type * from "./types.ts";
 
 /**
  * The machine errors of an attempt, one line each, locations and messages verbatim from
@@ -393,89 +167,18 @@ function machineErrorLines(attempt: EvaluatedAttempt): string[] | null {
 	return null;
 }
 
-export const REPAIR_TEMPLATE_VERSION = "repair-prompt-v1";
-
-const REPAIR_SYSTEM = `あなたは、手順定義の出力を機械検査にかけて返ってきたエラーを直す修復担当です。
-
-進め方:
-- 前回の出力と、機械検査が返したエラーの一覧が渡されます。
-- 直すのは、そのエラーが解消するために必要な箇所だけです。手順の内容・部品の選択・依頼への答え方は変えず、文章の言い換えや手順の作り直しはしないでください。
-- 出力は、元の出力と同じ形式の規則で、修正後の出力の全文だけにしてください。説明や前置きは付けないでください。`;
-
-/**
- * The one repair prompt of a mechanically failed cell. Its whole content is the original
- * composing request (system + prompt, verbatim), the model's original output, and the
- * machine error lines — plus the framing above. It is built without the case's expected
- * values, which this module's caller never passes in.
- */
-export function buildRepairPrompt(input: {
-	system: string;
-	prompt: string;
-	output: string;
-	errors: readonly string[];
-}): { system: string; prompt: string } {
-	return {
-		system: REPAIR_SYSTEM,
-		prompt: [
-			"## 元の指示（system）",
-			input.system,
-			"",
-			"## 元の依頼プロンプト",
-			input.prompt,
-			"",
-			"## 前回の出力",
-			input.output,
-			"",
-			"## 機械検査のエラー",
-			...input.errors.map((line) => `- ${line}`),
-			"",
-			"上のエラーを解消するために必要な箇所だけを直した、前回の出力の全文を返してください。",
-		].join("\n"),
-	};
-}
-
-export const COVERAGE_REPAIR_TEMPLATE_VERSION = "coverage-repair-v1";
-
-const COVERAGE_REPAIR_SYSTEM = `あなたは、手順定義の出力をカバレッジ検査にかけて返ってきた不足を直す修復担当です。
-
-進め方:
-- 前回の出力と、担当する手順が無い作業項目の一覧が渡されます。
-- 直すのは、その不足が解消するために必要な箇所だけです。既にある手順の内容・部品の選択・配線は変えず、不足している項目を担当する手順を追加してください。追加する手順の task の冒頭にも、担当する項目の印を [w1] の形で置いてください。
-- 既にある手順がその項目の作業を実は担っているのに印が付いていない場合は、その手順の task の冒頭に印を付け足すだけでも構いません。
-- 出力は、元の出力と同じ形式の規則で、修正後の出力の全文だけにしてください。説明や前置きは付けないでください。`;
-
-/**
- * The one coverage-repair prompt of a staged cell (stage C). Its whole content
- * is the original composing request (system + prompt — which carries the item
- * list and the marker convention), the model's original output, and the
- * uncovered items as machine errors. Built without the case's expected values,
- * which this module's caller never passes in.
- */
-export function buildCoverageRepairPrompt(input: {
-	system: string;
-	prompt: string;
-	output: string;
-	errors: readonly string[];
-}): { system: string; prompt: string } {
-	return {
-		system: COVERAGE_REPAIR_SYSTEM,
-		prompt: [
-			"## 元の指示（system）",
-			input.system,
-			"",
-			"## 元の依頼プロンプト",
-			input.prompt,
-			"",
-			"## 前回の出力",
-			input.output,
-			"",
-			"## カバレッジ検査のエラー（担当する手順が無い作業項目）",
-			...input.errors.map((line) => `- ${line}`),
-			"",
-			"上の項目を担当する手順が揃うように直した、前回の出力の全文を返してください。",
-		].join("\n"),
-	};
-}
+import {
+	REPAIR_TEMPLATE_VERSION,
+	COVERAGE_REPAIR_TEMPLATE_VERSION,
+	buildRepairPrompt,
+	buildCoverageRepairPrompt,
+} from "./repair-prompt.ts";
+export {
+	REPAIR_TEMPLATE_VERSION,
+	COVERAGE_REPAIR_TEMPLATE_VERSION,
+	buildRepairPrompt,
+	buildCoverageRepairPrompt,
+} from "./repair-prompt.ts";
 
 const verdictOf = (
 	attempt: EvaluatedAttempt,
@@ -487,69 +190,6 @@ const verdictOf = (
 	bundles: attempt.score.score.bundles,
 	materials: attempt.score.score.materials,
 });
-
-export type FormatRunOptions = {
-	session: string;
-	/** Explicit instruction snapshot for the eumenes condition; historical files are retained. */
-	hostPromptPath?: string;
-	/** Refuse a snapshot from another host revision rather than silently measuring it. */
-	hostToolchainRevisionId?: string;
-	freezePath?: string;
-	runsRoot?: string;
-	dbPath?: string;
-	casesDir?: string;
-	formats?: readonly FormatId[];
-	caseIds?: readonly string[];
-	seed?: string;
-	/** Prompt condition of the run (default: the registry's `baseline`). */
-	condition?: FormatCondition;
-	/**
-	 * Per-case offered-entry subsets (Router or oracle candidates): a case listed here is
-	 * offered exactly the named entries; a case not listed falls back to the condition's
-	 * card set. Entry ids and case ids are validated before the run starts.
-	 */
-	candidates?: Readonly<Record<string, readonly string[]>>;
-	/**
-	 * One repair round for mechanically failed cells (see the module header). Off by
-	 * default: a run without it is byte-for-byte the pre-repair bench — same prompts,
-	 * same digests, same summary shape.
-	 */
-	repair?: boolean;
-	/**
-	 * One deterministic syntax-restore stage in front of the strict parser, `json`
-	 * format only (see the module header). Off by default: a run without it is
-	 * byte-for-byte the pre-restore bench — same prompts, same digests, same summary
-	 * shape, same recorded criteria.
-	 */
-	restoreSyntax?: boolean;
-	/**
-	 * One deterministic step-id normalization stage at the authoring gate (see the
-	 * module header). Off by default: a run without it is byte-for-byte the
-	 * pre-normalization bench — same prompts, same digests, same summary shape,
-	 * same recorded criteria.
-	 */
-	normalizeIds?: boolean;
-	/**
-	 * One triage pre-pass per case whose conclusion the composing prompt carries
-	 * (see the module header). Off by default: a run without it is byte-for-byte
-	 * the pre-triage bench.
-	 */
-	triage?: boolean;
-	/**
-	 * Staged generation (see the module header): one enumeration pre-pass per
-	 * case, the item list and marker convention in the composing prompt, and
-	 * deterministic item coverage on every ready attempt. Off by default: a run
-	 * without it is byte-for-byte the pre-staged bench.
-	 */
-	staged?: boolean;
-	/**
-	 * The coverage review (stage C): one repair round for mechanically sound
-	 * staged cells that leave enumerated items uncovered, fed the uncovered
-	 * items as machine errors, with step insertion allowed (see the module
-	 * header). Requires `staged`. Off by default.
-	 */
-	coverageRepair?: boolean;
-};
 
 function recordPrePassTrials(
 	work: ReturnType<typeof openWorkDb>,
@@ -614,78 +254,83 @@ function startFormatRun(
 	const { composeRecordings, preparedRepairRecordings } = preparedRun;
 	const apiSources = Object.fromEntries(composeRecordings.provenance);
 	const work = openWorkDb(options.dbPath ?? DEFAULT_WORK_DB);
-	const runId = work.startRun({
-		kind: "format",
-		config: {
-			...(frozen ? { freezeDigest: frozen.digest } : {}),
-			...(preparedRepairRecordings
-				? {
-						repairEvidence:
-							preparedRepairRecordings.provenance.size > 0
-								? "api-replay"
-								: "agent-model",
-					}
-				: {}),
-			evidence:
-				composeRecordings.provenance.size > 0
-					? composeRecordings.provenance.size === composeRecordings.files.size
-						? "api-replay"
-						: "mixed-recordings"
-					: "agent-model",
-			contractVersion: CONTRACT_VERSION,
-			formats,
-			promptTemplate: PROMPT_TEMPLATE_VERSION,
-			cardsRendering: CARDS_RENDERING,
-			cards: catalog.cards.length,
-			policy: catalog.policy,
-			seed,
-			session: options.session,
-			condition: conditionInfo,
-			conditionDefinition: condition,
-			tokenizer: provenance,
-			...(options.repair
-				? { repair: true, repairTemplate: REPAIR_TEMPLATE_VERSION }
-				: {}),
-			...(options.restoreSyntax
-				? { restoreSyntax: true, restoreEngine: RESTORE_ENGINE }
-				: {}),
-			...(options.normalizeIds
-				? { normalizeIds: true, normalizeVersion: ID_NORMALIZE_VERSION }
-				: {}),
-			...(options.triage
-				? { triage: true, triageTemplate: TRIAGE_TEMPLATE_VERSION }
-				: {}),
-			...(options.staged
-				? { staged: true, enumTemplate: ENUM_TEMPLATE_VERSION }
-				: {}),
-			...(options.coverageRepair
-				? {
-						coverageRepair: true,
-						coverageRepairTemplate: COVERAGE_REPAIR_TEMPLATE_VERSION,
-					}
-				: {}),
-		},
-		inputs: {
-			...(hostPrompt ? { hostPromptSnapshot: hostPrompt.snapshotText } : {}),
-			snapshotSha256: catalog.snapshot.sha256,
-			contractsSha256: catalog.contracts.contractsSha256,
-			fixturesSha256: catalog.contracts.fixturesSha256,
-			catalogVersion: catalog.view.version,
-			caseIds: cases.map((c) => c.id),
-			caseSnapshot: captureCases(cases, options.casesDir),
-			...(options.candidates ? { candidates: options.candidates } : {}),
-			...(composeRecordings.provenance.size > 0 ? { apiSources } : {}),
-			...(preparedRepairRecordings?.provenance.size
-				? {
-						apiRepairSources: Object.fromEntries(
-							preparedRepairRecordings.provenance,
-						),
-					}
-				: {}),
-		},
-	});
+	try {
+		const runId = work.startRun({
+			kind: "format",
+			config: {
+				...(frozen ? { freezeDigest: frozen.digest } : {}),
+				...(preparedRepairRecordings
+					? {
+							repairEvidence:
+								preparedRepairRecordings.provenance.size > 0
+									? "api-replay"
+									: "agent-model",
+						}
+					: {}),
+				evidence:
+					composeRecordings.provenance.size > 0
+						? composeRecordings.provenance.size === composeRecordings.files.size
+							? "api-replay"
+							: "mixed-recordings"
+						: "agent-model",
+				contractVersion: CONTRACT_VERSION,
+				formats,
+				promptTemplate: PROMPT_TEMPLATE_VERSION,
+				cardsRendering: CARDS_RENDERING,
+				cards: catalog.cards.length,
+				policy: catalog.policy,
+				seed,
+				session: options.session,
+				condition: conditionInfo,
+				conditionDefinition: condition,
+				tokenizer: provenance,
+				...(options.repair
+					? { repair: true, repairTemplate: REPAIR_TEMPLATE_VERSION }
+					: {}),
+				...(options.restoreSyntax
+					? { restoreSyntax: true, restoreEngine: RESTORE_ENGINE }
+					: {}),
+				...(options.normalizeIds
+					? { normalizeIds: true, normalizeVersion: ID_NORMALIZE_VERSION }
+					: {}),
+				...(options.triage
+					? { triage: true, triageTemplate: TRIAGE_TEMPLATE_VERSION }
+					: {}),
+				...(options.staged
+					? { staged: true, enumTemplate: ENUM_TEMPLATE_VERSION }
+					: {}),
+				...(options.coverageRepair
+					? {
+							coverageRepair: true,
+							coverageRepairTemplate: COVERAGE_REPAIR_TEMPLATE_VERSION,
+						}
+					: {}),
+			},
+			inputs: {
+				...(hostPrompt ? { hostPromptSnapshot: hostPrompt.snapshotText } : {}),
+				snapshotSha256: catalog.snapshot.sha256,
+				contractsSha256: catalog.contracts.contractsSha256,
+				fixturesSha256: catalog.contracts.fixturesSha256,
+				catalogVersion: catalog.view.version,
+				caseIds: cases.map((c) => c.id),
+				caseSnapshot: captureCases(cases, options.casesDir),
+				...(options.candidates ? { candidates: options.candidates } : {}),
+				...(composeRecordings.provenance.size > 0 ? { apiSources } : {}),
+				...(preparedRepairRecordings?.provenance.size
+					? {
+							apiRepairSources: Object.fromEntries(
+								preparedRepairRecordings.provenance,
+							),
+						}
+					: {}),
+			},
+		});
 
-	return { work, runId };
+		return { work, runId };
+	} catch (error) {
+		work.close();
+		throw error;
+	}
 }
 
 export async function runFormat(
@@ -702,7 +347,10 @@ export async function runFormat(
 		condition,
 		hostPrompt,
 	} = input;
-	const preparedRun = await prepareRunCells(options, input);
+	const preparedRun = await prepareRunCells(options, input).catch((error) => {
+		catalog.close();
+		throw error;
+	});
 	const {
 		prepared,
 		triageResolutions,
@@ -711,7 +359,14 @@ export async function runFormat(
 		preparedRepairRecordings,
 	} = preparedRun;
 
-	const { work, runId } = startFormatRun(options, input, preparedRun);
+	let started: ReturnType<typeof startFormatRun>;
+	try {
+		started = startFormatRun(options, input, preparedRun);
+	} catch (error) {
+		catalog.close();
+		throw error;
+	}
+	const { work, runId } = started;
 
 	const cells: FormatCellReport[] = [];
 	const outputs = new Map<string, string>();
@@ -834,26 +489,31 @@ export async function runFormat(
 				requests: preparedRequests,
 				parentRunId: runId,
 			});
+		const report = summarizeFormatRun({
+			runId,
+			input,
+			preparedRun,
+			options,
+			cells,
+			outputs,
+			evaluations,
+			repairPromptTexts,
+			repairOutputTexts,
+		});
+		writeFormatSummary(report, condition);
 		sweepDone = true;
+		return report;
 	} finally {
-		work.finishRun(runId, sweepDone ? "completed" : "failed");
-		work.close();
-		catalog.close();
+		try {
+			work.finishRun(runId, sweepDone ? "completed" : "failed");
+		} finally {
+			try {
+				work.close();
+			} finally {
+				catalog.close();
+			}
+		}
 	}
-
-	const report = summarizeFormatRun({
-		runId,
-		input,
-		preparedRun,
-		options,
-		cells,
-		outputs,
-		evaluations,
-		repairPromptTexts,
-		repairOutputTexts,
-	});
-	writeFormatSummary(report, condition);
-	return report;
 }
 
 type CellContext = {
@@ -889,229 +549,13 @@ type CellContext = {
  * `restore` is set. Callers that already know a trial was recovered pass true;
  * the runner passes true only when the restore stage is offered to json.
  */
-export function readFormatOutput(
-	text: string,
-	format: FormatId,
-	restore: boolean,
-): {
-	parse: ParseResult;
-	restoreAttempted: boolean;
-	syntaxRestored: boolean;
-} {
-	if (restore && format === "json") {
-		const composed = parseJsonWithRestore(text);
-		return {
-			parse: composed.result,
-			restoreAttempted: composed.attempted,
-			syntaxRestored: composed.restored,
-		};
-	}
-	return {
-		parse: FORMAT_PARSERS[format](text),
-		restoreAttempted: false,
-		syntaxRestored: false,
-	};
-}
-
-/**
- * The deterministic derivation shared by scoring and export. Coverage uses the
- * raw parse; authoring sees stripped markers and the checker sees the host-bound
- * request. Raw model text is never changed. Export supplies the run's recorded
- * conditions and original request, including for repair attempts.
- */
-export function rederiveAuthoring(
-	format: string,
-	outputText: string | null,
-	flags: {
-		restored: boolean;
-		normalizeIds: boolean;
-		hostReading?: boolean;
-		stripMarkers?: boolean;
-		sourceRequest?: string;
-	},
-) {
-	if (outputText === null || !Object.hasOwn(FORMAT_PARSERS, format))
-		return null;
-	if (flags.hostReading && flags.sourceRequest === undefined)
-		throw new Error("host derivation requires the original request");
-	const read = flags.hostReading
-		? {
-				parse: parseHostOutput(outputText),
-				restoreAttempted: false,
-				syntaxRestored: false,
-			}
-		: readFormatOutput(outputText, format as FormatId, flags.restored);
-	const rawParse = read.parse;
-	const parse: ParseResult =
-		flags.stripMarkers && rawParse.ok && rawParse.outcome.kind === "ready"
-			? {
-					ok: true,
-					outcome: {
-						kind: "ready",
-						definition: stripItemMarkers(rawParse.outcome.definition),
-					},
-				}
-			: rawParse;
-	const gate = validateAuthoring(parse, { normalizeIds: flags.normalizeIds });
-	const bound =
-		flags.hostReading && gate.outcome?.status === "ready"
-			? bindSourceRequest(gate.outcome.definition, flags.sourceRequest!)
-			: undefined;
-	return {
-		...read,
-		...gate,
-		parse,
-		rawParse,
-		outcome: bound
-			? { status: "ready" as const, definition: bound.definition }
-			: gate.outcome,
-		requestMatched: bound?.matched,
-	};
-}
+export { readFormatOutput, rederiveAuthoring } from "./derive.ts";
 /**
  * The evaluator path of one output text — parse → authoring → check → mock → score —
  * shared by the composing attempt and its repair. Checks, mock calls and score rows are
  * recorded under the given trial; the caller owns the trial's lifecycle.
  */
-async function evaluateAttempt(ctx: {
-	evalCase: EvalCase;
-	format: FormatId;
-	catalog: ReturnType<typeof loadBenchCatalog>;
-	work: ReturnType<typeof openWorkDb>;
-	runId: string;
-	seed: string;
-	trialId: string;
-	/** Mock run namespace: the composing attempt's, with `:repair` appended for repairs. */
-	mockRunId: string;
-	text: string;
-	/** Offer the deterministic syntax-restore stage to a failed strict parse (`json` only). */
-	restoreSyntax: boolean;
-	/** Offer the deterministic step-id normalization stage to an id-only authoring failure. */
-	normalizeIds: boolean;
-	/**
-	 * Read the output as Eumenes does (host-prompt condition): the strict reader on the raw text
-	 * (no trimming), an explicit `status` required, and the original request bound before the
-	 * check, a differing copy recorded as a non-blocking `request_mismatch` warning.
-	 */
-	hostReading?: boolean;
-	/**
-	 * The case's stage-A items (staged runs). When present and the parse is a
-	 * ready outcome, coverage is computed from the raw parse and the markers are
-	 * stripped from the definition every later stage sees.
-	 */
-	enumItems?: readonly WorkItem[];
-}): Promise<EvaluatedAttempt> {
-	const { evalCase, format } = ctx;
-	const derived = rederiveAuthoring(format, ctx.text, {
-		restored: ctx.restoreSyntax,
-		normalizeIds: ctx.normalizeIds,
-		hostReading: ctx.hostReading,
-		stripMarkers: ctx.enumItems !== undefined,
-		sourceRequest: evalCase.request,
-	});
-	if (!derived) throw new Error(`unsupported output format: ${format}`);
-	const {
-		parse,
-		rawParse,
-		outcome: authored,
-		issues: authoringIssues,
-		normalizeAttempted,
-		idsNormalized,
-		restoreAttempted,
-		syntaxRestored,
-		requestMatched,
-	} = derived;
-	const coverage =
-		ctx.enumItems && rawParse.ok && rawParse.outcome.kind === "ready"
-			? computeCoverage(ctx.enumItems, rawParse.outcome.definition)
-			: undefined;
-	const attempt: AttemptResults = { parse };
-	let check: CheckResult | undefined;
-	if (authored?.status === "ready") {
-		check = checkDefinition(authored.definition, ctx.catalog.view, {
-			sourceRequest: evalCase.request,
-		});
-		if (requestMatched === false)
-			check = {
-				...check,
-				issues: [
-					{
-						code: "request_mismatch",
-						path: "request",
-						message:
-							"the model's request differed from the original; bound to the original as the host does",
-						severity: "warning",
-					},
-					...check.issues,
-				],
-			};
-		attempt.check = check;
-		ctx.work.recordChecks(ctx.trialId, check.issues);
-		if (check.ok) {
-			const host = new MockHost({
-				catalog: ctx.catalog.view,
-				contracts: ctx.catalog.contracts,
-				seed: ctx.seed,
-				onCall: (call) => ctx.work.recordMockCall(ctx.runId, ctx.trialId, call),
-			});
-			attempt.run = await runPlan(check.plan, host, {
-				runId: ctx.mockRunId,
-				validateOutput: ctx.catalog.contracts.validate,
-			});
-		}
-	}
-	const score = scoreCase(evalCase, attempt, ctx.catalog.view);
-	const passed = score.score.passed && authored !== null;
-	const breakdown = {
-		authoring: authored !== null,
-		structure: score.score.structure,
-		state: score.score.state,
-		bundles: score.score.bundles,
-		materials: score.score.materials,
-		execution: score.score.execution,
-		artifact: score.score.artifact,
-		wiring: score.score.wiring,
-		delivery: score.score.delivery,
-		passed,
-	};
-	for (const [criterion, value] of Object.entries(breakdown))
-		ctx.work.recordScore(ctx.trialId, {
-			scorer: FORMAT_SCORER,
-			criterion,
-			value: value ? 1 : 0,
-			...(criterion === "passed" ? { rationale: canonicalJson(score) } : {}),
-		});
-	// Restore runs record the restore fact as its own criterion, apart from the
-	// verdict criteria, so a reader can separate the raw parse rate from the
-	// restored one. Non-restore runs record nothing extra (pre-restore shape).
-	if (ctx.restoreSyntax)
-		ctx.work.recordScore(ctx.trialId, {
-			scorer: FORMAT_SCORER,
-			criterion: "syntax_restored",
-			value: syntaxRestored ? 1 : 0,
-		});
-	// Normalization runs likewise record the normalization fact as its own
-	// criterion, so the raw authoring rate stays separable from the normalized one.
-	if (ctx.normalizeIds)
-		ctx.work.recordScore(ctx.trialId, {
-			scorer: FORMAT_SCORER,
-			criterion: "ids_normalized",
-			value: idsNormalized ? 1 : 0,
-		});
-	return {
-		parse,
-		authored,
-		authoringIssues,
-		...(check ? { check } : {}),
-		score,
-		passed,
-		restoreAttempted,
-		syntaxRestored,
-		normalizeAttempted,
-		idsNormalized,
-		...(coverage ? { coverage } : {}),
-	};
-}
+import { evaluateAttempt } from "./evaluate-attempt.ts";
 
 async function runCell(ctx: CellContext): Promise<FormatCellReport> {
 	const { evalCase, format } = ctx;

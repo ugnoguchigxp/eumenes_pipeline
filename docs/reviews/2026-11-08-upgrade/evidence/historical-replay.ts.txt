@@ -1,0 +1,59 @@
+import { Database } from "bun:sqlite";
+import { cpSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { runFormat } from "/Users/y.noguchi/Code/eumenes_pipeline/bench/format/run.ts";
+import { buildRunExport } from "/Users/y.noguchi/Code/eumenes_pipeline/bench/export/export.ts";
+import { canonicalJson, loadBenchCatalog } from "/Users/y.noguchi/Code/eumenes_pipeline/bench/catalog/load.ts";
+import { loadCases } from "/Users/y.noguchi/Code/eumenes_pipeline/bench/cases/cases.ts";
+import { buildRecordedJudgeRequest } from "/Users/y.noguchi/Code/eumenes_pipeline/bench/scoring/judge.ts";
+import { verifyApiRecording } from "/Users/y.noguchi/Code/eumenes_pipeline/bench/infer/provenance.ts";
+import { RecordedInference, inferenceDigest } from "/Users/y.noguchi/Code/eumenes_pipeline/bench/infer/recorded.ts";
+import { installGuard } from "/Users/y.noguchi/Code/eumenes_pipeline/bench/mock/guard.ts";
+installGuard();
+const root = "/Users/y.noguchi/Code/eumenes_pipeline";
+const temporary = mkdtempSync(join(tmpdir(), "pipeline-upgrade-replay-"));
+const dbPath = join(temporary, "work.sqlite3"), runsRoot = join(temporary, "runs");
+const original = new Database(join(root, "data/work/bench.sqlite3"), { readonly: true });
+original.query("VACUUM INTO ?").run(dbPath); original.close();
+const casesDir = join(root, "data/evaluation/quality-finalized-2026-11-05/cases");
+const cases = loadCases(casesDir), catalog = loadBenchCatalog();
+const results = []; let judgeRequests = 0; let scoreRows = 0;
+for (const model of ["luna", "sonnet"]) {
+	const session = `quality-review-final-${model}`;
+	cpSync(join(root, "data/runs/format", session), join(runsRoot, session), { recursive: true });
+	const before = JSON.parse(readFileSync(join(runsRoot, session, "summary.json"), "utf8"));
+	const originalRunId = before.runId;
+	const beforeExport = buildRunExport({ runId: originalRunId, dbPath, runsRoot });
+	const report = await runFormat({ session, casesDir, dbPath, runsRoot, formats: ["json"], condition: before.conditionDefinition });
+	const after = JSON.parse(readFileSync(join(runsRoot, session, "summary.json"), "utf8"));
+	delete before.runId; delete after.runId;
+	if (canonicalJson(before) !== canonicalJson(after)) throw new Error(`summary changed: ${model}`);
+	const afterExport = buildRunExport({ runId: report.runId, dbPath, runsRoot });
+	const scoreDb = new Database(dbPath, { readonly: true });
+	const query = scoreDb.query(`SELECT t.case_id,t.condition,t.attempt,t.phase,s.scorer,s.criterion,s.value,s.label,s.rationale,s.reviewed FROM scores s JOIN trials t USING(trial_id) WHERE t.run_id=? ORDER BY t.case_id,t.condition,t.attempt,t.phase,s.scorer,s.criterion,s.id`);
+	const oldScores = query.all(originalRunId), newScores = query.all(report.runId);
+	if (canonicalJson(oldScores) !== canonicalJson(newScores)) throw new Error(`score rows changed: ${model}`);
+	scoreRows += oldScores.length;
+	scoreDb.close();
+	const project = (e: typeof beforeExport) => e.cells.map((c) => ({ caseId: c.caseId, format: c.format, status: c.status, passed: c.passed, score: c.score, criteria: c.criteria, definition: c.definition }));
+	if (canonicalJson(project(beforeExport)) !== canonicalJson(project(afterExport))) throw new Error(`cell results changed: ${model}`);
+	for (const judge of ["luna", "sonnet"]) {
+		const recorded = RecordedInference.fromDirectory(join(root, "data/runs/format", `${session}-judge-${judge}`, "judge-recordings"));
+		for (const [file, recording] of recorded.files) {
+			const source = recorded.provenance.get(file)!;
+			const evidenceDb = new Database(dbPath, { readonly: true });
+			const saved = verifyApiRecording({ db: evidenceDb, runsRoot: join(root, "data/runs/format"), file, source, recording, provider: source.provider, model: source.model, phase: "judge" }).request;
+			evidenceDb.close();
+			const c = cases.find((c) => file === `${c.id}--json.json`)!;
+			if (!c) throw new Error(`unknown judge case ${file}`);
+			const candidate = JSON.parse(readFileSync(join(runsRoot, session, "recordings", file), "utf8"));
+			const rebuilt = buildRecordedJudgeRequest({ request: c.request, providedMaterials: c.providedMaterials, cards: catalog.cards, catalog: catalog.view, output: candidate.output, nativeSchema: saved.outputSchema !== undefined });
+			if (inferenceDigest(rebuilt) !== inferenceDigest(saved)) throw new Error(`judge request changed: ${file}`);
+			judgeRequests++;
+		}
+	}
+	results.push({ model, cells: report.cells.length, summaryEqual: true, exportedCellsEqual: true });
+}
+catalog.close();
+console.log(JSON.stringify({ apiCalls: 0, temporaryEvidence: temporary, results, judgeRequests, scoreRows }));

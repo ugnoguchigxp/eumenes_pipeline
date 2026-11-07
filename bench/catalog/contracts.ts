@@ -9,7 +9,8 @@
  */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { z } from "zod";
+import type { z } from "zod";
+import { jsonSchemaValidator } from "../../src/internal/json-schema.ts";
 import type { ContractOrigin } from "../../src/contracts/component.ts";
 import type { Snapshot } from "./snapshot.ts";
 
@@ -68,11 +69,7 @@ export function validateAgainst(
 	schema: JsonSchema,
 	value: unknown,
 ): ValidationResult {
-	return toResult(
-		z
-			.fromJSONSchema(schema as Parameters<typeof z.fromJSONSchema>[0])
-			.safeParse(value),
-	);
+	return toResult(jsonSchemaValidator(schema).safeParse(value));
 }
 
 export type ContractSet = {
@@ -137,9 +134,7 @@ export function loadContracts(
 		if (cached) return cached;
 		const json = schema(ref);
 		if (!json) return undefined;
-		const built = z.fromJSONSchema(
-			json as Parameters<typeof z.fromJSONSchema>[0],
-		);
+		const built = jsonSchemaValidator(json);
 		validators.set(ref, built);
 		return built;
 	};

@@ -38,7 +38,8 @@ import {
 	type TriageConclusion,
 } from "./triage.ts";
 import { resolvePrePass, type PrePassResolution } from "./recorded-call.ts";
-import type { FormatRunOptions, FormatCellStatus } from "./run.ts";
+import type { FormatRunOptions, FormatCellStatus } from "./types.ts";
+import { producerInput } from "../cases/producer.ts";
 
 export const DEFAULT_RUNS_ROOT = "data/runs/format";
 const SESSION_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
@@ -122,115 +123,138 @@ export function prepareRunInputs(options: FormatRunOptions) {
 			)
 		: undefined;
 	const catalog = loadBenchCatalog({ policy: "ready+partial" });
-	const allCases = loadCases(options.casesDir);
-	if (frozen && options.caseIds && options.caseIds.length !== allCases.length)
-		throw new Error("frozen evaluation cannot select a partial case set");
-	const cases = options.caseIds
-		? allCases.filter((c) => options.caseIds?.includes(c.id))
-		: allCases;
-	if (options.caseIds && cases.length !== options.caseIds.length)
-		throw new Error(
-			`unknown case id(s): ${options.caseIds.filter((id) => !cases.some((c) => c.id === id)).join(", ")}`,
-		);
-	const formats = options.formats ?? FORMAT_IDS;
-	const seed = options.seed ?? DEFAULT_ATTEMPT_SEED;
-	const condition = options.condition ?? BASELINE_CONDITION;
-
-	// Validate the condition and the candidates BEFORE the run starts: an entry id that is
-	// not offered, or a candidates key that is not a case, is a bench setup error and must
-	// fail loudly here — never shrink a cell's cards or a run's cases silently.
-	const offeredEntries = new Set(catalog.cards.map((c) => c.entry));
-	const unknownEntries = new Set<string>();
-	const checkEntries = (entries: readonly string[]) => {
-		for (const entry of entries)
-			if (!offeredEntries.has(entry)) unknownEntries.add(entry);
-	};
-	if (condition.cardSet !== "all") checkEntries(condition.cardSet.entries);
-	if (options.candidates)
-		for (const [caseId, entries] of Object.entries(options.candidates)) {
-			if (!allCases.some((c) => c.id === caseId))
-				throw new Error(`candidates name an unknown case id: ${caseId}`);
-			checkEntries(entries);
-		}
-	if (unknownEntries.size > 0)
-		throw new Error(
-			`condition/candidates name entries that are not offered: ${[...unknownEntries].sort().join(", ")}`,
-		);
-	// The host-prompt condition sends Eumenes' own composing prompt: JSON only, no other
-	// prompt option, and the snapshot it came from is part of the recorded condition.
-	const hostPrompt =
-		condition.promptStyle === "eumenes-p0-3"
-			? loadHostPrompt(options.hostPromptPath, options.hostToolchainRevisionId)
-			: undefined;
-	if (
-		!hostPrompt &&
-		(options.hostPromptPath || options.hostToolchainRevisionId)
-	)
-		throw new Error("host prompt options require the eumenes prompt style");
-	if (hostPrompt) {
-		if (formats.some((f) => f !== "json"))
+	try {
+		const allCases = loadCases(options.casesDir);
+		if (frozen && options.caseIds && options.caseIds.length !== allCases.length)
+			throw new Error("frozen evaluation cannot select a partial case set");
+		const cases = options.caseIds
+			? allCases.filter((c) => options.caseIds?.includes(c.id))
+			: allCases;
+		if (options.caseIds && cases.length !== options.caseIds.length)
 			throw new Error(
-				"the eumenes prompt style is defined for the json format only",
+				`unknown case id(s): ${options.caseIds.filter((id) => !cases.some((c) => c.id === id)).join(", ")}`,
 			);
+		const formats = options.formats ?? FORMAT_IDS;
+		const seed = options.seed ?? DEFAULT_ATTEMPT_SEED;
+		const condition = options.condition ?? BASELINE_CONDITION;
+
+		// Validate the condition and the candidates BEFORE the run starts: an entry id that is
+		// not offered, or a candidates key that is not a case, is a bench setup error and must
+		// fail loudly here — never shrink a cell's cards or a run's cases silently.
+		const offeredEntries = new Set(catalog.cards.map((c) => c.entry));
+		const unknownEntries = new Set<string>();
+		const checkEntries = (entries: readonly string[]) => {
+			for (const entry of entries)
+				if (!offeredEntries.has(entry)) unknownEntries.add(entry);
+		};
+		if (condition.cardSet !== "all") checkEntries(condition.cardSet.entries);
+		if (options.candidates)
+			for (const [caseId, entries] of Object.entries(options.candidates)) {
+				if (!allCases.some((c) => c.id === caseId))
+					throw new Error(`candidates name an unknown case id: ${caseId}`);
+				checkEntries(entries);
+			}
+		if (unknownEntries.size > 0)
+			throw new Error(
+				`condition/candidates name entries that are not offered: ${[...unknownEntries].sort().join(", ")}`,
+			);
+		// The host-prompt condition sends Eumenes' own composing prompt: JSON only, no other
+		// prompt option, and the snapshot it came from is part of the recorded condition.
+		const hostPrompt =
+			condition.promptStyle === "eumenes-p0-3"
+				? loadHostPrompt(
+						options.hostPromptPath,
+						options.hostToolchainRevisionId,
+					)
+				: undefined;
 		if (
-			condition.shots !== 0 ||
-			condition.guidance ||
-			condition.cardStyle !== "full" ||
-			condition.outputStyle !== "default" ||
-			options.triage ||
-			options.staged ||
-			options.repair ||
-			options.coverageRepair ||
-			options.restoreSyntax ||
-			options.normalizeIds
+			!hostPrompt &&
+			(options.hostPromptPath || options.hostToolchainRevisionId)
+		)
+			throw new Error("host prompt options require the eumenes prompt style");
+		if (hostPrompt) {
+			if (formats.some((f) => f !== "json"))
+				throw new Error(
+					"the eumenes prompt style is defined for the json format only",
+				);
+			if (
+				condition.shots !== 0 ||
+				condition.guidance ||
+				condition.cardStyle !== "full" ||
+				condition.outputStyle !== "default" ||
+				options.triage ||
+				options.staged ||
+				options.repair ||
+				options.coverageRepair ||
+				options.restoreSyntax ||
+				options.normalizeIds
+			)
+				throw new Error(
+					"the eumenes prompt style takes no other option (shots, guidance, card style, output style, triage, staged, repair, restore, normalize): the host has its own repair message, unmeasured here",
+				);
+		}
+		const fixedHostInputs = cases.some((c) => c.hostMessage !== undefined);
+		if (
+			fixedHostInputs &&
+			(!hostPrompt || cases.some((c) => c.hostMessage === undefined))
 		)
 			throw new Error(
-				"the eumenes prompt style takes no other option (shots, guidance, card style, output style, triage, staged, repair, restore, normalize): the host has its own repair message, unmeasured here",
+				"fixed host messages require eumenes and a complete case set",
 			);
-	}
-	const hostIdentity = hostPrompt ? hostPromptIdentity(hostPrompt) : undefined;
-	if (frozen) {
-		const method = {
-			condition,
-			formats,
-			repair: !!options.repair,
-			restoreSyntax: !!options.restoreSyntax,
-			normalizeIds: !!options.normalizeIds,
-			triage: !!options.triage,
-			staged: !!options.staged,
-			coverageRepair: !!options.coverageRepair,
-			candidates: options.candidates ?? null,
+		const hostIdentity = hostPrompt
+			? hostPromptIdentity(
+					hostPrompt,
+					fixedHostInputs
+						? "fixed-host-message"
+						: "bench-catalog-material-labels-no-answers",
+				)
+			: undefined;
+		if (frozen) {
+			const method = {
+				condition,
+				formats,
+				repair: !!options.repair,
+				restoreSyntax: !!options.restoreSyntax,
+				normalizeIds: !!options.normalizeIds,
+				triage: !!options.triage,
+				staged: !!options.staged,
+				coverageRepair: !!options.coverageRepair,
+				candidates: options.candidates ?? null,
+				...(hostIdentity ? { hostPrompt: hostIdentity } : {}),
+			};
+			if (canonicalJson(method) !== canonicalJson(frozen.protocol.formatMethod))
+				throw new Error("format method differs from frozen protocol");
+		}
+		const conditionInfo = {
+			...summarizeCondition(condition, options.candidates !== undefined),
 			...(hostIdentity ? { hostPrompt: hostIdentity } : {}),
 		};
-		if (canonicalJson(method) !== canonicalJson(frozen.protocol.formatMethod))
-			throw new Error("format method differs from frozen protocol");
-	}
-	const conditionInfo = {
-		...summarizeCondition(condition, options.candidates !== undefined),
-		...(hostIdentity ? { hostPrompt: hostIdentity } : {}),
-	};
-	const provenance = tokenizerProvenance();
+		const provenance = tokenizerProvenance();
 
-	return {
-		sessionDir,
-		requestsDir,
-		recordingsDir,
-		repairRequestsDir,
-		repairRecordingsDir,
-		triageRequestsDir,
-		triageRecordingsDir,
-		enumRequestsDir,
-		enumRecordingsDir,
-		frozen,
-		catalog,
-		cases,
-		formats,
-		seed,
-		condition,
-		hostPrompt,
-		conditionInfo,
-		provenance,
-	};
+		return {
+			sessionDir,
+			requestsDir,
+			recordingsDir,
+			repairRequestsDir,
+			repairRecordingsDir,
+			triageRequestsDir,
+			triageRecordingsDir,
+			enumRequestsDir,
+			enumRecordingsDir,
+			frozen,
+			catalog,
+			cases,
+			formats,
+			seed,
+			condition,
+			hostPrompt,
+			conditionInfo,
+			provenance,
+		};
+	} catch (error) {
+		catalog.close();
+		throw error;
+	}
 }
 
 async function preparePrePasses(
@@ -352,10 +376,11 @@ export async function prepareRunCells(
 				evalCase,
 				catalog.cards,
 			);
+			const visible = producerInput(evalCase);
 			const built = hostPrompt
-				? buildHostPrompt({ evalCase, cards, host: hostPrompt })
+				? buildHostPrompt({ evalCase: visible, cards, host: hostPrompt })
 				: buildFormatPrompt({
-						evalCase,
+						evalCase: visible,
 						format,
 						cards,
 						cardStyle: condition.cardStyle,

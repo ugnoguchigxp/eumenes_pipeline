@@ -12,18 +12,22 @@
  */
 import { createHash } from "node:crypto";
 import {
-	constants,
-	copyFileSync,
 	existsSync,
-	mkdirSync,
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
 	renameSync,
 	rmSync,
-	statSync,
-	writeFileSync,
+	symlinkSync,
 } from "node:fs";
+import {
+	assertReleaseSource,
+	captureReleaseSource,
+	stageReleaseSource,
+	publishRelease,
+} from "./release-source.ts";
+import { runContractCorpus } from "./contract-corpus.ts";
+import { checkConsumer } from "./consumer.ts";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -52,28 +56,13 @@ const sha256 = (data: Uint8Array | string) =>
 	createHash("sha256").update(data).digest("hex");
 
 // The source digest covers what the artifact is built from.
-const files = (dir: string): string[] =>
-	readdirSync(join(root, dir)).flatMap((name) => {
-		const path = join(dir, name);
-		return statSync(join(root, path)).isDirectory() ? files(path) : [path];
-	});
-const sourceFiles = [
-	...files("src").filter(
-		(f) => !f.endsWith(".test.ts") && !f.endsWith("test-support.ts"),
-	),
-	"package.json",
-	"bun.lock",
-	"tsconfig.json",
-	"tsconfig.build.json",
-	"README.md",
-	"LICENSE",
-	"scripts/pack.ts",
-].sort();
-const sourceDigest = sha256(
-	sourceFiles
-		.map((f) => `${f}\0${sha256(readFileSync(join(root, f)))}`)
-		.join("\n"),
-);
+const snapshot = captureReleaseSource(root);
+const sourceFiles = Object.keys(snapshot.contents);
+const sourceDigest = snapshot.digest;
+const buildRoot = mkdtempSync(join(tmpdir(), "eumenes-pipeline-build-"));
+stageReleaseSource(snapshot, buildRoot);
+symlinkSync(join(root, "node_modules"), join(buildRoot, "node_modules"), "dir");
+process.on("exit", () => rmSync(buildRoot, { recursive: true, force: true }));
 const git = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: root });
 const gitSha = git.exitCode === 0 ? git.stdout.toString().trim() : null;
 const status = Bun.spawnSync(
@@ -84,10 +73,19 @@ const status = Bun.spawnSync(
 const dirty =
 	status.exitCode === 0 ? status.stdout.toString().trim().length > 0 : null;
 
-run(["bun", "run", "build"]);
+run(
+	[join(root, "node_modules/.bin/tsc"), "-p", "tsconfig.build.json"],
+	buildRoot,
+);
+const sourceCorpus = runContractCorpus(
+	await import(join(buildRoot, "src/index.ts")),
+);
 
 // Only dist/ and package metadata may ship (plan §7: no data, bench, tests, secrets).
-const listing = run(["bun", "pm", "pack", "--dry-run", "--ignore-scripts"]);
+const listing = run(
+	["bun", "pm", "pack", "--dry-run", "--ignore-scripts"],
+	buildRoot,
+);
 const packed = [...listing.matchAll(/^packed\s+\S+\s+(\S+)$/gm)].map(
 	(m) => m[1] ?? "",
 );
@@ -106,37 +104,10 @@ if (unexpected.length)
 if (!packed.includes("dist/index.js") || !packed.includes("dist/index.d.ts"))
 	throw new Error("dist/index.js and dist/index.d.ts must ship");
 console.log(`pack contents ok (${packed.length} files): ${packed.join(", ")}`);
-if (dryRun) process.exit(0);
-
-const SMOKE = `declare const console: { log(message: string): void };
-import { checkDefinition, createCatalogView, isAdoptable, pipelineDefinition, type ComponentRecord, type Schema, type PipelineDefinition } from "${pkg.name}";
-const card = (entry: string): ComponentRecord => ({
-	card: { entry, bundle: entry, title: entry, summary: "", useWhen: [], avoidWhen: [], output: { schemaRef: null, origin: "missing" }, effects: [], mayAskUser: false },
-	execution: "command", enabled: true, support: "ready", reasons: [],
-	evidence: { toolchainRevisionId: entry + "@1", definitionHash: null, packageRevisionId: null, bindingRevisionId: null, bindingDigest: null, adapterRef: null, bundleSource: null, toolRevisionIds: [], inputSchemaRefs: [], outputSchemaRef: null, inputOrigin: "missing" },
-});
-const view = createCatalogView([card("a")], { version: "v", offer: () => true });
-const result = checkDefinition({ request: "r", steps: [{ id: "s", bundle: "a", task: "t", from: ["request"], result: "x" }], output: { from: ["s"], deliver: "d" } }, view);
-if (!result.ok || result.plan.steps[0]?.entry !== "a") throw new Error("checkDefinition failed in the consumer");
-if (isAdoptable({ state: "failed", summary: "", references: [], modelCalls: 0 })) throw new Error("isAdoptable");
-const schema: Schema<PipelineDefinition> = pipelineDefinition;
-if (!schema.safeParse(result.definition).success) throw new Error("public validator");
-if (checkDefinition(result.definition, view, { sourceRequest: "changed" }).ok) throw new Error("source request boundary");
-console.log("consumer smoke ok");
-`;
-/** The consumer compiles like Eumenes (ES2022, Bundler) with no Bun/DOM types. */
-const CONSUMER_TSCONFIG = {
-	compilerOptions: {
-		target: "ES2022",
-		module: "ESNext",
-		moduleResolution: "Bundler",
-		lib: ["ES2022"],
-		strict: true,
-		noEmit: true,
-		types: [],
-	},
-	include: ["smoke.ts"],
-};
+if (dryRun) {
+	assertReleaseSource(root, snapshot);
+	process.exit(0);
+}
 
 const artifacts = join(root, "artifacts");
 const name = `${pkg.name}-${pkg.version}-${sourceDigest.slice(0, 12)}`;
@@ -150,11 +121,13 @@ if (existsSync(target))
 
 // Pack into a staging directory; only a tarball that passed every check reaches artifacts/.
 const staging = mkdtempSync(join(tmpdir(), "eumenes-pipeline-pack-"));
-const consumer = mkdtempSync(join(tmpdir(), "eumenes-pipeline-consumer-"));
 let digest: string;
 let bytes: Buffer;
 try {
-	run(["bun", "pm", "pack", "--ignore-scripts", "--destination", staging]);
+	run(
+		["bun", "pm", "pack", "--ignore-scripts", "--destination", staging],
+		buildRoot,
+	);
 	const produced = readdirSync(staging).filter((f) => f.endsWith(".tgz"));
 	if (produced.length !== 1 || !produced[0])
 		throw new Error(`expected one tarball, got ${produced.join(", ")}`);
@@ -174,26 +147,12 @@ try {
 			`tarball contents differ from the checked listing: ${stray.join(", ") || `${entries.length} vs ${packed.length} files`}`,
 		);
 
-	// Consumer check: an empty project outside this repo installs the tarball and uses the API.
-	writeFileSync(
-		join(consumer, "package.json"),
-		JSON.stringify({
-			name: "consumer",
-			private: true,
-			type: "module",
-			dependencies: { [pkg.name]: `file:${staged}` },
-		}),
-	);
-	writeFileSync(join(consumer, "smoke.ts"), SMOKE);
-	writeFileSync(
-		join(consumer, "tsconfig.json"),
-		JSON.stringify(CONSUMER_TSCONFIG),
-	);
-	run(["bun", "install", "--ignore-scripts"], consumer);
-	run([join(root, "node_modules/.bin/tsc"), "-p", "tsconfig.json"], consumer);
-	const out = run(["bun", "smoke.ts"], consumer);
-	if (!out.includes("consumer smoke ok"))
-		throw new Error(`consumer smoke output: ${out}`);
+	checkConsumer([{ tarball: staged, corpus: true }], {
+		packageName: pkg.name,
+		compiler: join(root, "node_modules/.bin/tsc"),
+		corpusSource: snapshot.contents["scripts/contract-corpus.ts"]!.toString(),
+		expectedCorpus: sourceCorpus,
+	});
 
 	const manifest = {
 		package: pkg.name,
@@ -207,6 +166,7 @@ try {
 		dirty,
 		builtAt: new Date().toISOString(),
 		verification: {
+			contractCorpus: "passed",
 			packContents: "passed",
 			tarballContents: "passed",
 			freshConsumerInstall: "passed",
@@ -214,23 +174,13 @@ try {
 		},
 	};
 	// Exclusive creation everywhere: an existing directory or file is never replaced.
-	mkdirSync(artifacts, { recursive: true });
-	mkdirSync(target);
-	copyFileSync(staged, join(target, artifact), constants.COPYFILE_EXCL);
-	writeFileSync(
-		join(target, `${artifact}.sha256`),
-		`${digest}  ${artifact}\n`,
-		{
-			flag: "wx",
-		},
-	);
-	writeFileSync(
-		join(target, "manifest.json"),
-		`${JSON.stringify(manifest, null, "\t")}\n`,
-		{ flag: "wx" },
-	);
+	assertReleaseSource(root, snapshot);
+	publishRelease(artifacts, name, {
+		[artifact]: bytes,
+		[`${artifact}.sha256`]: `${digest}  ${artifact}\n`,
+		"manifest.json": `${JSON.stringify(manifest, null, "\t")}\n`,
+	});
 } finally {
 	rmSync(staging, { recursive: true, force: true });
-	rmSync(consumer, { recursive: true, force: true });
 }
 console.log(`${relative(root, join(target, artifact))} sha256 ${digest}`);

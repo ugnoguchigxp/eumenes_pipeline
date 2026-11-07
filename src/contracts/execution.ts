@@ -9,7 +9,7 @@
  */
 
 /** `ChildResult.state` in Eumenes. Only `completed` may be handed to later steps. */
-export const STEP_STATES = [
+export const STEP_STATES = Object.freeze([
 	"running",
 	"waiting_input",
 	"completed",
@@ -18,7 +18,7 @@ export const STEP_STATES = [
 	"expired",
 	"indeterminate",
 	"handoff",
-] as const;
+] as const);
 export type StepState = (typeof STEP_STATES)[number];
 
 /** `ExecutionReference.kind` in Eumenes. */

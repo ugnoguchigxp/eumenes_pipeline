@@ -23,7 +23,7 @@
  * anything that is not exactly the item-list shape is an invalid enumeration,
  * recorded as such, never guessed at.
  */
-import type { EvalCase } from "../cases/cases.ts";
+import { producerInput, type ProducerInput } from "../cases/producer.ts";
 import { parseJsonStrict } from "../formats/strict-json.ts";
 
 /** The enumeration template recorded in a staged run's config. */
@@ -49,10 +49,11 @@ const ENUM_SYSTEM = `あなたは、依頼を受けて手順定義を作る前�
 - 出力は1つの素のJSON文書だけにしてください。前後の文章や説明は付けないでください: {"items": ["作業の言い換え", ...]}（items は1件以上）`;
 
 /** The one enumeration prompt of a case: its request and materials, nothing else. */
-export function buildEnumPrompt(evalCase: EvalCase): {
+export function buildEnumPrompt(input: ProducerInput): {
 	system: string;
 	prompt: string;
 } {
+	const evalCase = producerInput(input);
 	const materials =
 		evalCase.providedMaterials.length === 0
 			? "なし"

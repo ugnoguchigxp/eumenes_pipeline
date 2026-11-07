@@ -1,0 +1,18 @@
+bun test v1.4.4 (38afee6c8)
+
+bench/format/native-input.test.ts:
+(pass) fixed host input retains public materials and answers through preparation, judge and bundle [206.01ms]
+(pass) a derived summary publication failure leaves the format run failed [29.18ms]
+
+bench/infer/run-api.test.ts:
+(pass) API repair preserves legacy composition provenance and requires its own manifest [151.09ms]
+(pass) a competing session is refused before a second provider call [43.97ms]
+(pass) publication failure keeps the confirmed DB result and restores files without another call [76.54ms]
+(pass) unknown provider outcome keeps its reservation and ownership after reopening [48.99ms]
+(pass) a report write failure never finishes the API run as completed [36.21ms]
+(pass) API calls and offline replay retain their separate provenance and never overwrite a recording [180.90ms]
+
+ 8 pass
+ 0 fail
+ 45 expect() calls
+Ran 8 tests across 2 files. [930.00ms]

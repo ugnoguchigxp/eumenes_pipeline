@@ -3,7 +3,8 @@
  * plan the host runs (plan §3, §5). Code checks schema, references, order and contracts only; it
  * never judges whether a step fits the request (that is the LLM's and the evaluator's job).
  */
-import { z } from "zod";
+import type { z } from "zod";
+import { jsonSchemaValidator } from "./internal/json-schema.ts";
 import { isRunnable, type CatalogView } from "./catalog.ts";
 import type { ContractOrigin, ExecutionKind } from "./contracts/component.ts";
 import {
@@ -95,9 +96,7 @@ function checkArguments(
 ): ArgumentsCheck {
 	let validator: z.ZodType;
 	try {
-		validator = z.fromJSONSchema(
-			schema as Parameters<typeof z.fromJSONSchema>[0],
-		);
+		validator = jsonSchemaValidator(schema);
 	} catch {
 		return { kind: "unchecked" };
 	}

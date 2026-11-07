@@ -1,0 +1,73 @@
+{
+	"date": "2026-11-08",
+	"reviewer": "same implementing reviewer; separate falsification pass, not independent peer review",
+	"checks": [
+		{
+			"candidate": "可変catalogの問題はcaller側freezeで既に防止されるか",
+			"observation": "旧moduleへ未freeze inputを渡すと同versionのrevisionが変わる。createCatalogViewの公開所有権で防止が必要。",
+			"decision": "修正・前後対照済み",
+			"evidence": ["E03"]
+		},
+		{
+			"candidate": "DB予算トランザクションだけで同じ有料requestが重複しないか",
+			"observation": "修正前の並行回帰は2件目がresolveし失敗。別DB・2実processも占有で制御する必要がある。",
+			"decision": "送信前claimを実装し確認",
+			"evidence": ["E04", "E05"]
+		},
+		{
+			"candidate": "recordだけ先に見える窓やsummary成功フラグの早期設定が残るか",
+			"observation": "source→recordの順序とreport/summary公開後のrun完了に修正。source公開後の実終了ではrecord0件。publication例外でcompleted trialは保持、runはfailed。",
+			"decision": "公開順と成功状態の受入済み",
+			"evidence": ["E05", "E09"]
+		},
+		{
+			"candidate": "復旧が未知の成功を推定/再送し費用台帳を解放するか",
+			"observation": "reserveだけの結果はunconfirmed、retryAllowed:false、費用行完全一致。確定DBだけを復元し未完了runは終了確認が必要。",
+			"decision": "推定成功/自動再送なし",
+			"evidence": ["E05"]
+		},
+		{
+			"candidate": "gold漏えい防止は型だけのnarrowingか",
+			"observation": "producerInputが新objectをwhitelist構築。gold getterを読まない。materials/answersは公開host入力だけをjudgeに渡す。",
+			"decision": "実データ境界を確認",
+			"evidence": ["E09"]
+		},
+		{
+			"candidate": "共通helperを使うため同じ誤りを共有して試験が通るか",
+			"observation": "旧module対照、過去480score/96元API要求、DB→復元→元fileの照合、実tarと3negative controlsを使用。",
+			"decision": "別出所/破壊controlを対照",
+			"evidence": ["E03", "E05", "E08", "E10"]
+		},
+		{
+			"candidate": "packがroot distや後から変わったsrcを使うか",
+			"observation": "27入力のBuffer snapshotを隔離buildしroot入力を再照合。旧targetを保持。実tarのAPI corpusとchecksumを新consumerで確認。",
+			"decision": "入力差異と既存targetのnegative checksを確認",
+			"evidence": ["E06", "E07"]
+		},
+		{
+			"candidate": "通常offline検査の到達制約を緩めていないか",
+			"observation": "通常bench87件は到達0。実process検査は別commandでexact child/fake provider/envを限定。consumer installとauditのregistry通信は隠さず別記。",
+			"decision": "境界とレーンを維持",
+			"evidence": ["E02", "E05", "E07", "E12"]
+		},
+		{
+			"candidate": "特定語句/作業例への固定意味判断が増えていないか",
+			"observation": "変更はdata ownership、契約、状態、記録、配布、評価入力に限定。ファイル名/パス/契約列挙のregexは制約検証。child stage分岐はtest fixtureのみ。",
+			"decision": "LLMによる意味判断を代替する製品分岐なし",
+			"evidence": ["E01", "E09", "E13", "E15"]
+		},
+		{
+			"candidate": "85点を得るためCIをN/A化、profile変更、unknownを成功扱いしていないか",
+			"observation": "library/1.1.0/全30項目を維持、CI automationは2。復旧と依存のunknownは今回の実行証拠で評価。host品質・未使用ケース・ROIは未確認のまま別記。",
+			"decision": "同じ評価範囲で採点。技術点を本体成功率へ外挿しない",
+			"evidence": ["E05", "E11", "E12"]
+		}
+	],
+	"remainingUnresolvedConfirmedDefects": 0,
+	"severeSuspicions": 0,
+	"limitations": [
+		"No claim of independent peer review",
+		"No full code coverage claim: peripheral CLI sampled by risk",
+		"No host acceptance or model-quality remeasurement"
+	]
+}

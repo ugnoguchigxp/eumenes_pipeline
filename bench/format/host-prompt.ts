@@ -13,7 +13,9 @@
  * `authoringOutcome`, so a bare definition is a defect there), and the original request bound
  * before the check. The host's repair message is not reproduced, so this condition takes no repair.
  *
- * Approximations, recorded with every run that uses this style: bench cases carry a material's name
+ * Input mode is recorded with every run. `fixed-host-message` sends the case's original host JSON
+ * unchanged after verifying its request and offered cards; material previews and answers survive.
+ * The legacy `bench-catalog-material-labels-no-answers` mode carries a material's name
  * and kind but no host reference or content, so a material becomes `{ref: "material:<n>", label:
  * "<name>（<kind>）", kind: "resource", preview: ""}`; `answers` is empty (a bench cell is one
  * composing call, never the follow-up after a question); the cards are the bench catalog's offered
@@ -28,7 +30,12 @@ import { z } from "zod";
 import type { ComponentCard } from "../../src/contracts/component.ts";
 import { CONTRACT_VERSION } from "../../src/contracts/record.ts";
 import { parseJsonStrict } from "../../src/internal/strict-json.ts";
-import type { EvalCase } from "../cases/cases.ts";
+import {
+	producerInput,
+	type ProducerInput,
+	type HostInputMode,
+} from "../cases/producer.ts";
+import { canonicalJson } from "../catalog/load.ts";
 import {
 	fail,
 	MAX_INPUT_CHARS,
@@ -65,13 +72,16 @@ export type HostPrompt = {
 };
 
 /** Freeze all source evidence, not just the instruction text; paths are not identities. */
-export function hostPromptIdentity(host: HostPrompt) {
+export function hostPromptIdentity(
+	host: HostPrompt,
+	inputMode: HostInputMode = "bench-catalog-material-labels-no-answers",
+) {
 	return {
 		instructionsSha256: host.instructionsSha256,
 		gitCommit: host.gitCommit,
 		toolchainRevisionId: host.toolchainRevisionId,
 		snapshotSha256: host.snapshotSha256,
-		inputMode: "bench-catalog-material-labels-no-answers" as const,
+		inputMode,
 	};
 }
 
@@ -128,12 +138,45 @@ export function eumenesCard(card: ComponentCard): ComponentCard {
 	};
 }
 
+export function readHostMessage(
+	text: string,
+	request: string,
+	cards: readonly ComponentCard[],
+) {
+	const parsed = parseJsonStrict(text);
+	if (!parsed.ok) throw new Error("invalid host message JSON");
+	const message = z
+		.strictObject({
+			request: z.string(),
+			providedMaterials: z.array(
+				z.strictObject({
+					ref: z.string(),
+					label: z.string(),
+					kind: z.string(),
+					preview: z.string(),
+				}),
+			),
+			answers: z.array(z.json()),
+			cards: z.array(z.record(z.string(), z.unknown())),
+		})
+		.parse(parsed.value);
+	if (message.request !== request)
+		throw new Error("host message request differs from case");
+	if (canonicalJson(message.cards) !== canonicalJson(cards.map(eumenesCard)))
+		throw new Error("host message cards differ from offered catalog");
+	return message;
+}
+
 export function buildHostPrompt(input: {
-	evalCase: EvalCase;
+	evalCase: ProducerInput;
 	cards: readonly ComponentCard[];
 	host: HostPrompt;
 }): { system: string; prompt: string } {
-	const { evalCase } = input;
+	const evalCase = producerInput(input.evalCase);
+	if (evalCase.hostMessage !== undefined) {
+		readHostMessage(evalCase.hostMessage, evalCase.request, input.cards);
+		return { system: input.host.instructions, prompt: evalCase.hostMessage };
+	}
 	return {
 		system: input.host.instructions,
 		prompt: JSON.stringify({

@@ -5,7 +5,7 @@ import {
 	mkdirSync,
 	readdirSync,
 	readFileSync,
-	writeFileSync,
+	realpathSync,
 } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
@@ -15,6 +15,9 @@ import { DEFAULT_WORK_DB, openWorkDb } from "../store/work-db.ts";
 import { ApiInference, apiProfile, type ApiEvidence } from "./api.ts";
 import { apiCredential, type ApiProvider } from "./api-config.ts";
 import { inferenceDigest } from "./recorded.ts";
+import { claimApiRequest } from "../store/api-claims.ts";
+import { writeFileAtomic } from "../store/files.ts";
+import { apiRecording } from "./api-recording.ts";
 
 const policySchema = z
 	.strictObject({
@@ -130,6 +133,7 @@ export async function runApiInference(options: {
 				model: profile.model,
 				policy,
 				credentialVariable: credential.name,
+				requestOwnershipVersion: 1,
 				session: options.session,
 				phase,
 			},
@@ -147,9 +151,7 @@ export async function runApiInference(options: {
 		const results: { file: string; ok: boolean; error?: string }[] = [];
 		let completed = false;
 		try {
-			mkdirSync(evidenceDir, { recursive: true });
-			mkdirSync(provenanceDir, { recursive: true });
-			mkdirSync(recordingsDir, { recursive: true });
+			const trialIds = new Map<string, string>();
 			for (const cell of prepared) {
 				const trialId = work.startTrial({
 					runId,
@@ -158,9 +160,33 @@ export async function runApiInference(options: {
 					attempt: 1,
 					phase,
 				});
+				try {
+					claimApiRequest(work, {
+						namespace: realpathSync(session),
+						phase,
+						name: cell.name,
+						promptDigest: cell.request.promptDigest,
+						runId,
+						trialId,
+					});
+				} catch (error) {
+					work.finishTrial(trialId, {
+						status: "failed",
+						error: error instanceof Error ? error.message : "claim failed",
+					});
+					throw error;
+				}
+				trialIds.set(cell.name, trialId);
+			}
+			mkdirSync(evidenceDir, { recursive: true });
+			mkdirSync(provenanceDir, { recursive: true });
+			mkdirSync(recordingsDir, { recursive: true });
+			for (const cell of prepared) {
+				const trialId = trialIds.get(cell.name)!;
 				let evidence: ApiEvidence | undefined;
 				try {
 					const port = new ApiInference(profile, {
+						reservationContext: { runId, trialId },
 						budget,
 						maxOutputTokens: policy.maxOutputTokens,
 						timeoutMs: policy.timeoutMs,
@@ -168,72 +194,70 @@ export async function runApiInference(options: {
 						...(options.fetcher ? { fetcher: options.fetcher } : {}),
 						onEvidence: (value) => {
 							evidence = value;
-							writeFileSync(
-								join(evidenceDir, cell.name),
-								canonicalJson(value),
-								{
-									flag: "wx",
-									mode: 0o600,
-								},
-							);
 						},
 					});
 					const result = await port.complete(cell.request);
-					work.recordModelCall(trialId, phase, result);
+					// Persist the outcome before any derived evidence file can fail to publish.
+					work.db.transaction(() => {
+						work.recordModelCall(trialId, phase, result);
+						work.finishTrial(
+							trialId,
+							result.ok
+								? { status: "completed", outputText: result.text }
+								: { status: "failed", error: result.error },
+						);
+					})();
+					if (evidence)
+						writeFileAtomic(
+							join(evidenceDir, cell.name),
+							canonicalJson(evidence),
+						);
 					if (!result.ok) {
-						work.finishTrial(trialId, {
-							status: "failed",
-							error: result.error,
-						});
 						results.push({ file: cell.name, ok: false, error: result.error });
 						break;
 					}
-					const record = {
-						evidence: "api",
-						promptDigest: cell.request.promptDigest,
-						output: result.text,
-					};
-					writeFileSync(join(recordingsDir, cell.name), canonicalJson(record), {
-						flag: "wx",
-						mode: 0o600,
-					});
-					writeFileSync(
-						join(provenanceDir, cell.name),
-						canonicalJson({
-							version: 1,
-							evidence: "api",
+					const files = apiRecording(
+						{
 							runId,
 							trialId,
 							provider: options.provider,
-							model: result.model,
+							model: result.model!,
 							usage: result.usage,
-							durationMs: result.durationMs,
+							durationMs: Math.round(result.durationMs),
 							promptDigest: cell.request.promptDigest,
-							outputDigest: sha256(result.text),
+							output: result.text,
 							requestId: evidence?.requestId ?? null,
-							outputSchemaDigest:
-								cell.request.outputSchema === undefined
-									? null
-									: sha256(canonicalJson(cell.request.outputSchema)),
-						}),
-						{ flag: "wx", mode: 0o600 },
+						},
+						cell.request,
 					);
-					work.finishTrial(trialId, {
-						status: "completed",
-						outputText: result.text,
-					});
+					writeFileAtomic(
+						join(provenanceDir, cell.name),
+						canonicalJson(files.source),
+					);
+					// Readers enumerate recordings: publish this commit marker only after its source is durable.
+					writeFileAtomic(
+						join(recordingsDir, cell.name),
+						canonicalJson(files.record),
+					);
 					results.push({ file: cell.name, ok: true });
 				} catch (error) {
 					const message =
 						error instanceof Error
 							? error.message.replaceAll(credential.key, "[REDACTED]")
 							: "inference failed";
-					work.finishTrial(trialId, { status: "failed", error: message });
+					if (
+						work.db
+							.query<{ status: string }, [string]>(
+								"SELECT status FROM trials WHERE trial_id=?",
+							)
+							.get(trialId)?.status === "running"
+					)
+						work.finishTrial(trialId, { status: "failed", error: message });
 					results.push({ file: cell.name, ok: false, error: message });
 					break;
 				}
 			}
-			completed =
+			const allCompleted =
 				results.length === prepared.length && results.every((r) => r.ok);
 			const report = {
 				runId,
@@ -241,14 +265,12 @@ export async function runApiInference(options: {
 				model: profile.model,
 				phase,
 				requested: prepared.length,
-				completed,
+				completed: allCompleted,
 				results,
 				budget: budget.status(),
 			};
-			writeFileSync(join(evidenceDir, "report.json"), canonicalJson(report), {
-				flag: "wx",
-				mode: 0o600,
-			});
+			writeFileAtomic(join(evidenceDir, "report.json"), canonicalJson(report));
+			completed = allCompleted;
 			return report;
 		} finally {
 			work.finishRun(runId, completed ? "completed" : "failed");

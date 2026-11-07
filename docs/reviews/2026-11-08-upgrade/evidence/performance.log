@@ -1,0 +1,9 @@
+$ bun bench/cli/performance.ts --db :memory:
+{"steps":1,"taskLength":20,"offeredCards":24,"samples":1000,"medianMs":0.0025830000000013342,"p95Ms":0.005583000000001448,"maxMs":0.5833339999999936,"heapDeltaBytes":893411,"actualBilledUsd":null,"apiCalls":0,"passed":true}
+{"steps":1,"taskLength":2000,"offeredCards":24,"samples":1000,"medianMs":0.0017500000000012506,"p95Ms":0.0025830000000013342,"maxMs":0.4523750000000035,"heapDeltaBytes":97250,"actualBilledUsd":null,"apiCalls":0,"passed":true}
+{"steps":8,"taskLength":20,"offeredCards":24,"samples":1000,"medianMs":0.005291999999997188,"p95Ms":0.00750000000000739,"maxMs":0.3497079999999926,"heapDeltaBytes":60182,"actualBilledUsd":null,"apiCalls":0,"passed":true}
+{"steps":8,"taskLength":2000,"offeredCards":24,"samples":1000,"medianMs":0.005000000000009663,"p95Ms":0.006292000000001963,"maxMs":0.6597500000000025,"heapDeltaBytes":68280,"actualBilledUsd":null,"apiCalls":0,"passed":true}
+{"scenario":"maximum-arguments","offeredCards":1,"steps":8,"samples":200,"catalogBuildMs":0.12516600000000722,"p95Ms":17.159915999999612,"maxMs":51.81495799999993,"sampledPeakRssBytes":79921944,"apiCalls":0,"passed":true}
+{"scenario":"schema-width","offeredCards":1,"steps":8,"samples":200,"catalogBuildMs":0.050499999999829015,"p95Ms":1.3481249999999818,"maxMs":1.641667000000325,"sampledPeakRssBytes":70255384,"apiCalls":0,"passed":true}
+{"scenario":"catalog-growth","offeredCards":1000,"steps":8,"samples":200,"catalogBuildMs":12.354499999999916,"p95Ms":1.316208000000188,"maxMs":1.4654160000000047,"sampledPeakRssBytes":70894360,"apiCalls":0,"passed":true}
+{"runId":"1841cdf7-51c4-4190-8455-0a4452d4a2e7","budget":{"p95Ms":5,"callsPerCell":1000,"warmups":100,"boundaryP95Ms":100,"sampledPeakRssBytes":536870912,"scope":"checkDefinition with the real offered catalog, 1/8 steps, short/maximum task text"},"passed":true}

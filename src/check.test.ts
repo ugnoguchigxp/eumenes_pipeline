@@ -4,6 +4,45 @@ import { checkDefinition, type IssueCode } from "./check.ts";
 import { record } from "./test-support.ts";
 import { pipelineDefinition, pipelineStep } from "./contracts/definition.ts";
 
+test("argument validation never substitutes a schema default for a required value", () => {
+	const args = {
+		type: "object",
+		properties: { n: { type: "number", default: 1 } },
+		required: ["n"],
+		additionalProperties: false,
+	};
+	const view = createCatalogView(
+		[record("unit.work", { argumentsSchema: args })],
+		{ version: "defaults", offer: () => true },
+	);
+	const definition = {
+		request: "r",
+		steps: [
+			{
+				id: "s",
+				bundle: "unit.work",
+				task: "t",
+				from: ["request"],
+				arguments: {},
+				result: "x",
+			},
+		],
+		output: { from: ["s"], deliver: "d" },
+	};
+	const missing = checkDefinition(definition, view, { sourceRequest: "r" });
+	expect(missing.ok).toBe(false);
+	expect(missing.issues).toContainEqual(
+		expect.objectContaining({ code: "invalid_arguments" }),
+	);
+	const supplied = {
+		...definition,
+		steps: [{ ...definition.steps[0]!, arguments: { n: 2 } }],
+	};
+	const valid = checkDefinition(supplied, view, { sourceRequest: "r" });
+	expect(valid.ok).toBe(true);
+	if (valid.ok) expect(valid.plan.steps[0]!.arguments).toEqual({ n: 2 });
+});
+
 test("argument copying never invokes hidden JSON serialization hooks", () => {
 	let calls = 0;
 	const hiddenHook = (value: object) =>

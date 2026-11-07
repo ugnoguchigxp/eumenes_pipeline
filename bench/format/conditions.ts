@@ -16,6 +16,7 @@
  * session `p0d-agent-model-1` stay valid under it.
  */
 import type { FormatId } from "../formats/index.ts";
+import type { HostInputMode } from "../cases/producer.ts";
 
 /** How the offered cards are rendered into the prompt. */
 export type CardStyle = "full" | "compact";
@@ -148,7 +149,7 @@ export type ConditionSummary = {
 		gitCommit: string | null;
 		toolchainRevisionId: string;
 		snapshotSha256: string;
-		inputMode: "bench-catalog-material-labels-no-answers";
+		inputMode: HostInputMode;
 	};
 };
 

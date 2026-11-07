@@ -1,0 +1,22 @@
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { createCatalogView } from '/Users/y.noguchi/Code/eumenes_pipeline/src/catalog.ts';
+import { record } from '/Users/y.noguchi/Code/eumenes_pipeline/src/test-support.ts';
+const root = '/Users/y.noguchi/Code/eumenes_pipeline';
+const result = Bun.spawnSync(['git','show','HEAD:src/catalog.ts'],{cwd:root});
+if(result.exitCode) throw new Error('baseline read failed');
+const file = join(mkdtempSync(join(tmpdir(),'pipeline-catalog-before-')),'catalog.ts');
+writeFileSync(file,result.stdout.toString().replace('./contracts/component.ts',`${root}/src/contracts/component.ts`));
+const previous = await import(file);
+function probe(factory: typeof createCatalogView) {
+ const input = record('unit.work');
+ const view = factory([input],{version:'fixed',offer:()=>true});
+ const before = view.all.get('unit.work')!.evidence.toolchainRevisionId;
+ input.evidence.toolchainRevisionId = 'mutated';
+ const after = view.all.get('unit.work')!.evidence.toolchainRevisionId;
+ return {version:view.version,before,after};
+}
+const before=probe(previous.createCatalogView),after=probe(createCatalogView);
+if(before.before===before.after || after.before!==after.after) throw new Error('control did not discriminate');
+console.log(JSON.stringify({baselineCommit:'565da68cb9fd09d4f5982d09130b49824e86c7a3',before,after,passed:true,apiCalls:0}));

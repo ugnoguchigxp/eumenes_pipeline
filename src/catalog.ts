@@ -2,6 +2,7 @@ import {
 	STEP_EXECUTION_KINDS,
 	type ComponentRecord,
 } from "./contracts/component.ts";
+import { copyJsonData } from "./internal/json.ts";
 
 /**
  * Whether a record can run as a step at all (plan §4, §12): enabled, not excluded, and of an
@@ -31,6 +32,7 @@ export type Resolved =
 /**
  * The catalog a definition is checked against. It must be the same catalog whose cards were shown
  * to the composing AI (plan §4); `version` identifies it in plans and run records.
+ * createCatalogView owns a detached, frozen data snapshot. Registry updates require a new view.
  */
 export type CatalogView = {
 	version: string;
@@ -53,7 +55,8 @@ export function createCatalogView(
 	options: { version: string; offer: (record: ComponentRecord) => boolean },
 ): CatalogView {
 	const all = new Map<string, ComponentRecord>();
-	for (const record of records) {
+	for (const input of records) {
+		const record = copyJsonData(input, true);
 		if (all.has(record.card.entry))
 			throw new Error(`duplicate entry in catalog: ${record.card.entry}`);
 		all.set(record.card.entry, record);
@@ -73,11 +76,34 @@ export function createCatalogView(
 			? { ok: true, record }
 			: fail("component_not_offered");
 
-	return {
+	const readonlyAll: ReadonlyMap<string, ComponentRecord> = Object.freeze({
+		get size() {
+			return all.size;
+		},
+		get: (key: string) => all.get(key),
+		has: (key: string) => all.has(key),
+		entries: () => all.entries(),
+		keys: () => all.keys(),
+		values: () => all.values(),
+		[Symbol.iterator]: () => all[Symbol.iterator](),
+		forEach(
+			callback: (
+				value: ComponentRecord,
+				key: string,
+				map: ReadonlyMap<string, ComponentRecord>,
+			) => void,
+			thisArg?: unknown,
+		) {
+			all.forEach((value, key) =>
+				callback.call(thisArg, value, key, readonlyAll),
+			);
+		},
+	});
+	return Object.freeze({
 		version: options.version,
-		offered,
-		all,
-		resolve(bundle, entry) {
+		offered: Object.freeze(offered),
+		all: readonlyAll,
+		resolve(bundle: string, entry?: string): Resolved {
 			if (entry !== undefined) {
 				const record = all.get(entry);
 				if (!record) return fail("unknown_component");
@@ -98,5 +124,5 @@ export function createCatalogView(
 				? fail("component_not_offered")
 				: fail("unknown_component");
 		},
-	};
+	});
 }

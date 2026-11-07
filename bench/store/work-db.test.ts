@@ -4,6 +4,43 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openWorkDb } from "./work-db.ts";
+
+test("run finalization atomically closes only unfinished trials and refuses premature success", () => {
+	const work = openWorkDb(":memory:");
+	try {
+		const runId = work.startRun({ kind: "failure", config: {}, inputs: {} });
+		const trial = (caseId: string) =>
+			work.startTrial({
+				runId,
+				caseId,
+				condition: "x",
+				attempt: 1,
+				phase: "compose",
+			});
+		const done = trial("done"),
+			pending = trial("pending");
+		work.finishTrial(done, { status: "completed", outputText: "confirmed" });
+		expect(() => work.finishRun(runId, "completed")).toThrow("running trials");
+		expect(
+			work.db.query("SELECT status FROM runs WHERE run_id=?").get(runId),
+		).toEqual({ status: "running" });
+		work.finishRun(runId, "failed");
+		expect(
+			work.db
+				.query("SELECT status, output_text FROM trials WHERE trial_id=?")
+				.get(done),
+		).toEqual({ status: "completed", output_text: "confirmed" });
+		expect(
+			work.db.query("SELECT status FROM trials WHERE trial_id=?").get(pending),
+		).toEqual({ status: "interrupted" });
+		expect(() => work.finishRun(runId, "completed")).toThrow("no running row");
+		expect(
+			work.db.query("SELECT status FROM runs WHERE run_id=?").get(runId),
+		).toEqual({ status: "failed" });
+	} finally {
+		work.close();
+	}
+});
 import { apiBudget } from "./api-budget.ts";
 
 test("version-one migration preserves completed runs and shares the budget across connections", () => {
@@ -23,6 +60,7 @@ test("version-one migration preserves completed runs and shares the budget acros
 	const old = new Database(path);
 	old.run("DROP TABLE api_budget_events");
 	old.run("DROP TABLE api_budgets");
+	old.run("DROP TABLE api_request_claims");
 	old.run("PRAGMA user_version = 1");
 	old.close();
 	const migrated = openWorkDb(path);

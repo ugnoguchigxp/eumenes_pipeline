@@ -7,7 +7,7 @@ import {
 import { verifyApiRecording } from "./provenance.ts";
 import { RecordedInference } from "./recorded.ts";
 import { freezeEvaluation } from "../cases/freeze.ts";
-import { BASELINE_CONDITION } from "../format/conditions.ts";
+import { BASELINE_CONDITION, CONDITIONS } from "../format/conditions.ts";
 import {
 	mkdtempSync,
 	readFileSync,
@@ -15,6 +15,8 @@ import {
 	unlinkSync,
 	mkdirSync,
 	copyFileSync,
+	rmdirSync,
+	readdirSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,6 +24,8 @@ import { runFormat } from "../format/run.ts";
 import { SYNTHETIC_OUTPUTS } from "../format/synthetic.ts";
 import { buildRunExport } from "../export/export.ts";
 import { runApiInference } from "./run-api.ts";
+import { inspectApiRun } from "./recovery.ts";
+import { openWorkDb } from "../store/work-db.ts";
 
 test("API repair preserves legacy composition provenance and requires its own manifest", async () => {
 	const root = mkdtempSync(join(tmpdir(), "api-repair-mixed-"));
@@ -167,6 +171,276 @@ function writePolicy(budgetPath: string) {
 		}),
 	);
 }
+
+test("a competing session is refused before a second provider call", async () => {
+	const root = mkdtempSync(join(tmpdir(), "api-concurrent-"));
+	const runsRoot = join(root, "runs");
+	const dbPath = join(root, "work.sqlite3");
+	const budgetPath = join(root, "policy.json");
+	writePolicy(budgetPath);
+	await runFormat({
+		session: "concurrent",
+		runsRoot,
+		dbPath,
+		caseIds: ["prime-count"],
+		formats: ["json"],
+	});
+	let started!: () => void;
+	let release!: () => void;
+	const ready = new Promise<void>((r) => {
+		started = r;
+	});
+	const held = new Promise<void>((r) => {
+		release = r;
+	});
+	let calls = 0;
+	const options = {
+		session: "concurrent",
+		runsRoot,
+		dbPath,
+		budgetPath,
+		provider: "openai" as const,
+		model: "fixture",
+		env: { OPEN_AI_API_KEY: "fake-key" },
+		fetcher: async () => {
+			calls++;
+			if (calls === 1) {
+				started();
+				await held;
+			}
+			return Response.json({
+				model: "fixture",
+				status: "completed",
+				usage: { input_tokens: 10, output_tokens: 20 },
+				output: [
+					{ type: "message", content: [{ type: "output_text", text: "{}" }] },
+				],
+			});
+		},
+	};
+	const first = runApiInference(options);
+	await ready;
+	try {
+		await expect(runApiInference(options)).rejects.toThrow("claimed");
+		expect(calls).toBe(1);
+		const requestPath = join(
+			runsRoot,
+			options.session,
+			"requests/prime-count--json.json",
+		);
+		const originalRequest = readFileSync(requestPath, "utf8");
+		await expect(
+			runFormat({
+				session: options.session,
+				runsRoot,
+				dbPath,
+				caseIds: ["prime-count"],
+				formats: ["json"],
+				condition: CONDITIONS.compact,
+			}),
+		).rejects.toThrow("different");
+		expect(readFileSync(requestPath, "utf8")).toBe(originalRequest);
+		const work = openWorkDb(dbPath);
+		try {
+			expect(
+				work.db
+					.query(
+						"SELECT count(*) AS n FROM trials t JOIN runs r USING(run_id) WHERE r.status='failed' AND t.status='running'",
+					)
+					.get(),
+			).toEqual({ n: 0 });
+		} finally {
+			work.close();
+		}
+	} finally {
+		release();
+		await first;
+	}
+	const replay = await runFormat({
+		session: options.session,
+		runsRoot,
+		dbPath,
+		caseIds: ["prime-count"],
+		formats: ["json"],
+	});
+	expect(replay.totals.scored).toBe(1);
+});
+
+test.each(["recording", "api-evidence"])(
+	"%s publication failure keeps the confirmed DB result and restores files without another call",
+	async (failureAt) => {
+		const root = mkdtempSync(join(tmpdir(), "api-publication-"));
+		const runsRoot = join(root, "runs"),
+			dbPath = join(root, "work.sqlite3"),
+			budgetPath = join(root, "policy.json"),
+			session = "publication";
+		writePolicy(budgetPath);
+		await runFormat({
+			session,
+			runsRoot,
+			dbPath,
+			caseIds: ["prime-count"],
+			formats: ["json"],
+		});
+		let obstruction = join(
+			runsRoot,
+			session,
+			"recordings/prime-count--json.json",
+		);
+		let calls = 0;
+		const output = SYNTHETIC_OUTPUTS.find(
+			(x) => x.caseId === "prime-count" && x.format === "json",
+		)!.output;
+		const result = await runApiInference({
+			session,
+			runsRoot,
+			dbPath,
+			budgetPath,
+			provider: "openai",
+			model: "fixture",
+			env: { OPEN_AI_API_KEY: "fake" },
+			fetcher: async () => {
+				calls++;
+				if (failureAt === "api-evidence") {
+					const evidenceRoot = join(runsRoot, session, "api-evidence");
+					obstruction = join(
+						evidenceRoot,
+						readdirSync(evidenceRoot)[0]!,
+						"prime-count--json.json",
+					);
+				}
+				mkdirSync(obstruction);
+				return Response.json({
+					model: "fixture",
+					status: "completed",
+					usage: { input_tokens: 10, output_tokens: 20 },
+					output: [
+						{
+							type: "message",
+							content: [{ type: "output_text", text: output }],
+						},
+					],
+				});
+			},
+		});
+		expect(result.completed).toBe(false);
+		rmdirSync(obstruction);
+		const diagnosis = inspectApiRun({ dbPath, runId: result.runId, runsRoot });
+		expect(diagnosis.status).toBe("failed");
+		expect(diagnosis.trials[0]!.state).toBe("confirmed");
+		const missing = failureAt === "recording" ? 1 : 2;
+		expect(diagnosis.missingFiles).toHaveLength(missing);
+		const restored = inspectApiRun({
+			dbPath,
+			runId: result.runId,
+			runsRoot,
+			restore: true,
+		});
+		expect(restored.restored).toBe(missing);
+		expect(restored.recoveryRunId).toBeString();
+		expect(calls).toBe(1);
+		const replay = await runFormat({
+			session,
+			runsRoot,
+			dbPath,
+			caseIds: ["prime-count"],
+			formats: ["json"],
+		});
+		expect(replay.totals.passed).toBe(1);
+		expect(
+			inspectApiRun({ dbPath, runId: result.runId, runsRoot }).status,
+		).toBe("failed");
+	},
+);
+
+test("unknown provider outcome keeps its reservation and ownership after reopening", async () => {
+	const root = mkdtempSync(join(tmpdir(), "api-unknown-"));
+	const runsRoot = join(root, "runs"),
+		dbPath = join(root, "work.sqlite3"),
+		budgetPath = join(root, "policy.json"),
+		session = "unknown";
+	writePolicy(budgetPath);
+	await runFormat({
+		session,
+		runsRoot,
+		dbPath,
+		caseIds: ["prime-count"],
+		formats: ["json"],
+	});
+	let calls = 0;
+	const options = {
+		session,
+		runsRoot,
+		dbPath,
+		budgetPath,
+		provider: "openai" as const,
+		model: "fixture",
+		env: { OPEN_AI_API_KEY: "fake" },
+		fetcher: async (): Promise<Response> => {
+			calls++;
+			throw new Error("connection lost");
+		},
+	};
+	const result = await runApiInference(options);
+	const diagnosis = inspectApiRun({ dbPath, runId: result.runId, runsRoot });
+	expect(diagnosis.trials[0]).toMatchObject({
+		state: "unconfirmed",
+		retryAllowed: false,
+		reservations: 1,
+		unsettledReservations: 1,
+	});
+	await expect(runApiInference(options)).rejects.toThrow("claimed");
+	expect(calls).toBe(1);
+});
+
+test("a report write failure never finishes the API run as completed", async () => {
+	const root = mkdtempSync(join(tmpdir(), "api-report-failure-"));
+	const runsRoot = join(root, "runs"),
+		dbPath = join(root, "work.sqlite3"),
+		budgetPath = join(root, "policy.json"),
+		session = "report-failure";
+	writePolicy(budgetPath);
+	await runFormat({
+		session,
+		runsRoot,
+		dbPath,
+		caseIds: ["prime-count"],
+		formats: ["json"],
+	});
+	await expect(
+		runApiInference({
+			session,
+			runsRoot,
+			dbPath,
+			budgetPath,
+			provider: "openai",
+			model: "fixture",
+			env: { OPEN_AI_API_KEY: "fake" },
+			fetcher: async () => {
+				const evidenceRoot = join(runsRoot, session, "api-evidence");
+				mkdirSync(
+					join(evidenceRoot, readdirSync(evidenceRoot)[0]!, "report.json"),
+				);
+				return Response.json({
+					model: "fixture",
+					status: "completed",
+					usage: { input_tokens: 10, output_tokens: 20 },
+					output: [
+						{ type: "message", content: [{ type: "output_text", text: "{}" }] },
+					],
+				});
+			},
+		}),
+	).rejects.toThrow();
+	const work = openWorkDb(dbPath);
+	try {
+		expect(
+			work.db.query("SELECT status FROM runs WHERE kind='api-inference'").get(),
+		).toEqual({ status: "failed" });
+	} finally {
+		work.close();
+	}
+});
 
 test("API calls and offline replay retain their separate provenance and never overwrite a recording", async () => {
 	const root = mkdtempSync(join(tmpdir(), "api-replay-test-"));

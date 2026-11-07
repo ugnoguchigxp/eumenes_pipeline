@@ -1,0 +1,90 @@
+{
+	"date": "2026-11-08",
+	"environment": {
+		"bun": "1.4.4",
+		"os": "Darwin",
+		"arch": "arm64"
+	},
+	"sourceSha256": "3f3281f60e40aaea6b17a8554a3debc494dbf10f8f940c2a9a8b9f1e2e30a5f9",
+	"head": "565da68cb9fd09d4f5982d09130b49824e86c7a3",
+	"dirty": true,
+	"commands": [
+		{
+			"command": "bun run check:all",
+			"exitCode": 0,
+			"result": "444 pass, 0 fail; 4485 assertions/58files; both typechecks/lint/format passed",
+			"record": "evidence/check-all.log"
+		},
+		{
+			"command": "bun run bench:verify --db :memory:",
+			"exitCode": 0,
+			"result": "87/87; reach attempts0",
+			"record": "evidence/bench-verify.log"
+		},
+		{
+			"command": "bun run verify:recovery",
+			"exitCode": 0,
+			"result": "7 process conditions; fake provider; budget unchanged",
+			"record": "evidence/process-recovery.log"
+		},
+		{
+			"command": "bun /tmp/pipeline-upgrade-replay.ts",
+			"exitCode": 0,
+			"result": "48cells,480scores,96judge requests equal",
+			"record": "evidence/historical-replay.log",
+			"reproductionScript": "evidence/historical-replay.ts.txt"
+		},
+		{
+			"command": "bun run pack:check",
+			"exitCode": 0,
+			"result": "33 allowed files",
+			"record": "evidence/pack-check.log"
+		},
+		{
+			"command": "bun run pack",
+			"exitCode": 0,
+			"result": "isolated build, corpus and fresh consumer passed",
+			"record": "evidence/pack.log"
+		},
+		{
+			"command": "bun run verify:lifecycle --current artifacts/eumenes-pipeline-0.1.1-a632b79ceb85/manifest.json --previous artifacts/eumenes-pipeline-0.1.0-ce2eb2248bc6/manifest.json",
+			"exitCode": 0,
+			"result": "install/update/rollback passed",
+			"record": "evidence/lifecycle.log"
+		},
+		{
+			"command": "bun run bench:performance --db :memory:",
+			"exitCode": 0,
+			"result": "7 workloads passed",
+			"record": "evidence/performance.log"
+		},
+		{
+			"command": "bun audit --json",
+			"exitCode": 0,
+			"result": "{}",
+			"record": "evidence/audit-all.json"
+		},
+		{
+			"command": "bun audit --production --json",
+			"exitCode": 0,
+			"result": "{}",
+			"record": "evidence/audit-runtime.json"
+		}
+	],
+	"liveModelApiCalls": 0,
+	"apiCost": null,
+	"apiCostExplanation": "No calls. No new billed usage measured; historical unknown values are not changed.",
+	"notPerformed": [
+		"CI",
+		"host/Router edits or runtime acceptance",
+		"real model API/unused semantic benchmark",
+		"commit/push"
+	],
+	"verificationOrder": "targeted regressions and negative controls -> native/export/replay integration -> full checks + offline wiring -> real process recovery -> actual tarball/consumer lifecycle; final full checks after documentation only",
+	"limits": [
+		"same reviewer implementation and separate falsification pass; no independent reviewer",
+		"process exits are not OS power failure",
+		"replayed cases are previously seen diagnostics",
+		"audit uses registry advisories only"
+	]
+}

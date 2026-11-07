@@ -19,7 +19,7 @@
  * the other formats' prompts stay byte-identical under it.
  */
 import type { ComponentCard } from "../../src/contracts/component.ts";
-import type { EvalCase } from "../cases/cases.ts";
+import { producerInput, type ProducerInput } from "../cases/producer.ts";
 import { renderCardsText, renderCardsTextCompact } from "../formats/cards.ts";
 import type { FormatId } from "../formats/index.ts";
 import type { CardStyle, GuidanceId, OutputStyle } from "./conditions.ts";
@@ -97,7 +97,7 @@ export const GUIDANCE_TEXTS: Record<GuidanceId, string> = {
  * and the output is byte-identical to the pre-condition bench.
  */
 export function buildFormatPrompt(input: {
-	evalCase: EvalCase;
+	evalCase: ProducerInput;
 	format: FormatId;
 	cards: readonly ComponentCard[];
 	/** Card rendering of the condition (default: the full rendering). */
@@ -130,7 +130,10 @@ export function buildFormatPrompt(input: {
 	 */
 	enumNote?: string;
 }): FormatPrompt {
-	const { evalCase, format, cards } = input;
+	const { format, cards } = input;
+	const evalCase = producerInput(input.evalCase);
+	if (evalCase.hostMessage !== undefined)
+		throw new Error("hostMessage requires the eumenes condition");
 	const materials =
 		evalCase.providedMaterials.length === 0
 			? "なし"

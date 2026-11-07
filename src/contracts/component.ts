@@ -15,11 +15,11 @@ export const ENTRY_PATTERN = /^[a-z][a-z0-9._-]{0,100}$/;
  */
 export type ExecutionKind =
 	"command" | "instant" | "session" | "task" | "pipeline" | "unbound";
-export const STEP_EXECUTION_KINDS: readonly ExecutionKind[] = [
+export const STEP_EXECUTION_KINDS: readonly ExecutionKind[] = Object.freeze([
 	"command",
 	"instant",
 	"unbound",
-];
+]);
 
 /** Where a contract came from. `fixture` is bench-only and never counts as catalog evidence. */
 export type ContractOrigin = "catalog" | "eumenes-code" | "fixture" | "missing";
